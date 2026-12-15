@@ -28,8 +28,60 @@ export function validate(q){
 }
 export const keyFor=(d,q)=>[q.origin,d.id,d.start,d.end,q.adults,q.currency,q.market||'IN',d.name].join('|')
 export const money=(v,q)=>new Intl.NumberFormat(q.currency==='INR'?'en-IN':'en-GB',{style:'currency',currency:q.currency,currencyDisplay:'narrowSymbol',maximumFractionDigits:2,minimumFractionDigits:0}).format(v)
-export const detail=(d,q)=>({origin:q.origin,market:q.market||'IN',originCity:q.originName||undefined,destination:d.id,city:d.name,country:d.country,start:d.start,end:d.end,adults:q.adults,rooms:Math.ceil(q.adults/2),currency:q.currency,lat:d.lat,lng:d.lng})
-export const links=(d,q)=>providerLinks(detail(d,q))
+export const detail=(d,q)=>({origin:q.origin,market:q.market||'IN',originCity:q.originName||undefined,destination:d.id,city:d.name,country:d.country,start:d.start,end:d.end,adults:q.adults,rooms:Math.ceil(q.adults/2),currency:q.currency,lat:d.lat,lng:d.lng,
+ ...(d.route?.bases?.length>1?{multiStop:true}:{}),
+ ...(d.route?.returnAirport&&d.route.returnAirport!==d.id?{returnAirport:d.route.returnAirport}:{})})
+export function links(d,q){
+ const trip=detail(d,q)
+ const searches=providerLinks(trip)
+ if(!trip.multiStop)return searches
+ const hotels=d.route.bases.flatMap(({name:city,start,end})=>{
+  const stay={...trip,city,start,end,multiStop:false,returnAirport:undefined}
+  return providerLinks(stay).filter(r=>r.kind==='hotel').map(r=>({...r,city,start,end}))
+ })
+ return [...searches.filter(r=>r.kind==='flight'),...hotels]
+}
+
+// Only comparable group totals can be used for the headline price. A provider
+// may also return outbound choices and incomplete fares for a user to inspect.
+function matches(v,d,q){
+ if(!v||v.subtotal||v.partial||!Number.isFinite(v.total)||v.total<=0||
+    v.currency!==q.currency||v.start!==d.start||v.end!==d.end||v.adults!==q.adults||
+    v.origin!==q.origin||v.destination!==d.id||(v.market&&v.market!==q.market))return false
+ if(v.expiresAt!=null){
+  const until=typeof v.expiresAt==='number'?v.expiresAt:Date.parse(v.expiresAt)
+  if(!Number.isFinite(until)||until<=Date.now())return false
+ }
+ return true
+}
+
+export function matchesFlightSearch(v,d,q){
+ return v?.kind==='flight'&&matches(v,d,q)&&!v.oneWay&&v.roundTrip!==false&&
+   (!d.route?.returnAirport||d.route.returnAirport===d.id)
+}
+
+export function eligibleFlightQuote(v,d,q){
+ if(!matchesFlightSearch(v,d,q))return false
+ // Providers with segments must agree on both directions and local dates.
+ // A validated, sourced return total may legitimately omit the timetable.
+ if(v.legs==null)return v.sourceType==='web'
+ if(!Array.isArray(v.legs)||v.legs.length!==2)return false
+ return v.legs.every((leg,i)=>leg&&leg.from===(i?d.id:q.origin)&&leg.to===(i?q.origin:d.id)&&
+   (typeof leg.departure==='string'&&leg.departure.slice(0,10)===(i?d.end:d.start)))
+}
+
+export function eligibleHotelQuote(v,d,q){
+ return v?.kind==='hotel'&&matches(v,d,q)&&!(d.route?.bases?.length>1)&&
+  v.rooms===Math.ceil(q.adults/2)&&(v.nights==null||v.nights===nights(d))
+}
+
+function bestQuote(key,d,q){
+ const eligible=key==='flight'?eligibleFlightQuote:key==='hotel'?eligibleHotelQuote:null
+ if(!eligible)return
+ const quotes=(d.quotes||[]).filter(v=>eligible(v,d,q))
+ const supplier=quotes.filter(v=>v.sourceType==='supplier')
+ return (supplier.length?supplier:quotes).sort((a,b)=>a.total-b.total)[0]
+}
 export function unitFor(key,d,q){
  const days=nights(d)+1
  return {
@@ -37,19 +89,24 @@ export function unitFor(key,d,q){
   hotel:['Per room, per night',Math.ceil(q.adults/2)*nights(d)],
   transfer:['Group, one way',2],
   visa:['Per adult',q.adults],
+  intercity:['Per adult, all legs',q.adults],
   transit:['Per adult, per day',days*q.adults],
   food:['Per adult, per day',days*q.adults]
  }[key]
 }
 export function costs(d,q){
- const rows=Object.entries(fields).map(([key,title])=>{
+ const multi=d.route?.bases?.length>1
+ const categories=multi?{...fields,intercity:'Between cities'}:fields
+ const rows=Object.entries(categories).map(([key,title])=>{
    const typed=d.entered?.[key]
-   const quote=(d.quotes||[]).filter(v=>!v.subtotal&&v.kind===key&&v.currency===q.currency&&v.start===d.start&&v.end===d.end&&v.adults===q.adults&&v.origin===q.origin&&v.destination===d.id&&(key!=='hotel'||v.rooms===Math.ceil(q.adults/2))&&v.total>0).sort((a,b)=>a.total-b.total)[0]
-   const source=quote||d.costs?.[key]
+   const quote=bestQuote(key,d,q)
+   const estimate=d.costs?.[key]
+   const source=quote||(Number.isFinite(estimate?.total)&&estimate.total>=0&&
+    (!estimate.currency||estimate.currency===q.currency)?estimate:undefined)
    const manual=typed!=null&&typed!==''&&Number.isFinite(+typed)&&+typed>=0
    const factor=d.perUnit?.[key]?unitFor(key,d,q)[1]:1
    const total=manual?Math.round(+typed*factor*100)/100:source?.total
-   return {key,title,total,manual,factor,estimate:!manual&&!!source?.estimated,source:manual?null:source}
+   return {key,title,total,manual,factor,estimate:!manual&&(!!source?.estimated||source?.sourceType==='web'),source:manual?null:source}
  })
  const known=rows.filter(r=>Number.isFinite(r.total))
  const complete=known.length===rows.length
@@ -63,8 +120,9 @@ export function costs(d,q){
 // details, brief, free-form notes, visa text or provider links.
 export function tripText(d,q){
  const c=costs(d,q)
- return [d.name+', '+d.country,q.origin+' – '+d.id+' • '+range(d)+' • '+q.adults+(q.adults===1?' adult':' adults'),c.caption+' • '+c.amount,
+ return [d.name+', '+d.country,q.origin+' – '+d.id+(d.route?.returnAirport&&d.route.returnAirport!==d.id?' / '+d.route.returnAirport+' – '+q.origin:'')+' • '+range(d)+' • '+q.adults+(q.adults===1?' adult':' adults'),c.caption+' • '+c.amount,
   ...c.rows.map(r=>r.title+' — '+(r.total==null?'Unknown':money(r.total,q))+(r.manual?' (entered)':r.estimate?' (estimate)':'')),
+  ...(d.route?.bases||[]).map(base=>base.name+' · '+range(base)+' · '+base.nights+' nights'),
   ...(d.days||[]).flatMap(v=>['',v.date+(v.end&&v.end!==v.date?' – '+v.end:''),v.title,...(v.activities||[]),...(v.places||[])])
  ].join('\n')
 }

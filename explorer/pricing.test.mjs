@@ -20,8 +20,8 @@ const quote = trip => ({
   origin: trip.origin, destination: trip.destination, url: 'https://www.wego.com/hotels/123'
 })
 
-test('only validated destinations are priced, two at once and five at most, preserving rank and evidence', async () => {
-  const discovered = ['BKK', 'DPS', 'DEL', 'HKT', 'DXB', 'LHR'].map(id => ({ ...destination, id }))
+test('only validated destinations are priced, two at once and eight at most, preserving rank and evidence', async () => {
+  const discovered = ['BKK', 'DPS', 'DEL', 'HKT', 'DXB', 'LHR', 'HAN', 'SGN', 'CDG'].map(id => ({ ...destination, id }))
   const input = { mode: 'discover', destinations: discovered, sources: destination.sources }
   const calls = []
   let concurrent = 0, peak = 0, researchCalls = 0
@@ -35,15 +35,16 @@ test('only validated destinations are priced, two at once and five at most, pres
   }, connected)
   const result = await run({}, request)
   assert.equal(researchCalls, 1)
-  assert.equal(calls.length, 5)
+  assert.equal(calls.length, 8)
   assert.equal(peak, 2)
   assert.equal(calls[0].rooms, 2)
   assert.equal(calls[0].nights, 4)
   assert.equal(calls[0].start, destination.start)
   assert.equal(calls[0].end, destination.end)
   assert(!JSON.stringify(calls).includes('private'))
-  assert.deepEqual(result.destinations.map(x => x.id), discovered.slice(0, 5).map(x => x.id))
-  for (const d of result.destinations) {
+  assert.deepEqual(result.destinations.map(x => x.id), discovered.map(x => x.id))
+  assert.equal(result.destinations[8], discovered[8])
+  for (const d of result.destinations.slice(0, 8)) {
     assert.equal(d.quotes[0].destination, d.id)
     assert.equal(d.costs.hotel.estimated, true)
     assert.deepEqual(d.sourcesStatus, status)
@@ -124,4 +125,41 @@ test('a destination guide with an independent price request never doubles suppli
  const res=await run({}, {...request,mode:'prices',destination,partnerCheck:'separate'})
  assert.equal(calls,0)
  assert.deepEqual(res,response)
+})
+
+test('separate fares for the same seller and price retain distinct flight times', async () => {
+  const run = withPrices(async () => ({ quotes: [] }), async trip => {
+    const flight = { ...quote(trip), kind: 'flight', title: 'Round trip', seller: 'Agent',
+      legs: [{ from: 'CCU', to: 'BKK', departure: trip.start + 'T08:15' }] }
+    return { quotes: [flight, flight, { ...flight, legs: [{ ...flight.legs[0], departure: trip.start + 'T15:30' }] },
+      { ...flight, seller: 'Other agent' }], sources: [] }
+  }, connected)
+  const result = await run({}, { ...request, mode: 'prices', destination })
+  assert.equal(result.quotes.length, 3)
+})
+
+test('multi-city journeys exclude incompatible fares and single-hotel searches', async () => {
+  let calls = 0
+  const route = { returnAirport: 'HKT', bases: [{ name: 'Bangkok' }, { name: 'Phuket' }] }
+  const run = withPrices(async () => ({ route, quotes: [{ kind: 'hotel' }, { kind: 'flight' }] }), async () => {
+    calls++
+    return { quotes: [], sources: [] }
+  }, connected)
+  const result = await run({}, { ...request, mode: 'prices', destination })
+  assert.equal(calls, 0)
+  assert.deepEqual(result.quotes, [])
+  assert.ok(result.links.every(l => l.kind === 'flight'))
+  assert.match(new URL(result.links[0].url).searchParams.get('q'), /HKT to CCU/)
+})
+
+test('multi-stop itineraries returning via the same airport keep only applicable flights', async () => {
+  const route = { returnAirport: 'BKK', bases: [{ name: 'Bangkok' }, { name: 'Phuket' }] }
+  const run = withPrices(async () => ({ route, quotes: [] }), async trip => {
+    assert.equal(trip.multiStop, true)
+    assert.equal(trip.returnAirport, 'BKK')
+    assert.equal(trip.bases, undefined)
+    return { quotes: [quote(trip), { ...quote(trip), kind: 'flight', title: 'Round trip' }], sources: [] }
+  }, connected)
+  const result = await run({}, { ...request, mode: 'prices', destination })
+  assert.deepEqual(result.quotes.map(q => q.kind), ['flight'])
 })

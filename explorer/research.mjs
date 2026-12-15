@@ -64,6 +64,30 @@ function fits({ start, end }, { firstDeparture, lastDeparture, nights }) {
   return start >= firstDeparture && start <= lastDeparture && day(end) - day(start) === nights * DAY
 }
 
+// An overnight stop owns [start, end). A change of hotel therefore consumes
+// one calendar day, never an extra night. Never forward prior model text,
+// costs, citations or arbitrary fields to the next model call.
+function routeShape(raw, target, {nights, origin}) {
+  if (!record(raw) || !Array.isArray(raw.bases) || !inRange(raw.bases.length, 1, 16)) return
+  const { returnAirport } = raw
+  if (!iata(returnAirport) || returnAirport === origin) return
+  const exit = departure(returnAirport), entry = departure(target.id)
+  if (entry && countryKey(entry.country) !== countryKey(target.country)) return
+  if (returnAirport !== target.id && (!exit || countryKey(exit.country) !== countryKey(target.country))) return
+  const bases = []
+  let cursor = day(target.start)
+  for (const point of raw.bases) {
+    const name = prose(point?.name, 96)
+    if (!name || name !== point.name.trim() || !/\p{L}/u.test(name) || !inRange(point.nights, 1, nights) ||
+        bases.at(-1)?.name.toLowerCase() === name.toLowerCase()) return
+    const start = iso(cursor)
+    cursor += point.nights * DAY
+    bases.push({name, start, end: iso(cursor), nights: point.nights})
+  }
+  if (iso(cursor) !== target.end) return
+  return {returnAirport, bases}
+}
+
 // A month picker has an inclusive departure interval. The ± value around its
 // midpoint is rounded up for suppliers and can include one extra day at the
 // beginning. Verify the picker values, then use only the actual interval.
@@ -132,9 +156,13 @@ function tripDetails(body) {
     const context = detail(body.personalContext, 1500)
     if (context) trip.personalContext = context
   }
+  if (trip.nights >= 14 && mode !== 'entry') {
+    trip.routeStyle = body.routeStyle ?? 'weekly'
+    check(['weekly','slow','one'].includes(trip.routeStyle), 'Choose one of the available route styles.')
+  }
   if (mode === 'discover') {
     const recent = body.recentDestinations ?? []
-    check(Array.isArray(recent) && recent.length <= 24)
+    check(Array.isArray(recent) && recent.length <= (body.alternatives === true ? 96 : 24))
     trip.recentDestinations = recent.map(item => {
       check(record(item) && iata(item.id))
       const country = detail(item.country, 96, true)
@@ -157,6 +185,10 @@ function tripDetails(body) {
     Object.assign(trip, { destination, start: selected.start, end: selected.end,
       firstDeparture: selected.start, lastDeparture: selected.start, firstReturn: selected.end,
       lastReturn: selected.end, flexDays: 0 })
+    if (mode !== 'entry' && body.destination.route != null) {
+      trip.route = routeShape(body.destination.route, {...destination, start: trip.start, end: trip.end}, trip)
+      check(trip.route, 'The route does not match this stay. Check the airports and number of nights.')
+    }
   }
   if (mode === 'entry') check(trip.passport && trip.residence, 'Choose both passport and residence countries to check entry.')
   if (trip.passport && trip.residence && (trip.destination || trip.country) && mode !== 'itinerary') {
@@ -184,6 +216,19 @@ const priceRules = [
 
 function request(trip) {
   const mode = trip.mode
+  const regional = trip.nights >= 14 || trip.route
+  const regionalGuide = [
+    trip.route ? 'Keep the supplied route airports, base names, order and nights unchanged. Research each overnight base for its dates.' :
+    trip.routeStyle === 'one' ? 'Choose ONE overnight base that suits the full duration and has enough distinct day trips. Keep every night in that base.' :
+    trip.routeStyle === 'slow' ? 'Prefer fewer moves. For a month choose two or three well-connected cities or regions with longer stays and several different local outings.' :
+      'Aim for roughly a week at a time in each base. Design a varied route WITHIN each country. For two weeks usually choose 2–3 overnight bases, for a month 3–5, with longer stays for a slow pace. Unless the traveller wants a single base, avoid a month in one resort, island or neighbourhood. Combine an interesting city, nature, local life and regional excursions matching their interests.',
+    'Account for the weather, transport and seasonal openings on these specific dates. Do not treat one resort as representative of its country. If the brief explicitly asks for one base or a named region, respect that choice.',
+    'Use geography.regionalOptions when supplied as research leads only. Compare rail, bus, ferry and short flights. Prefer a logical overland route. Use the actual entry airport as id and use name and coordinates of the first base. Check a different final gateway if it avoids backtracking. Use a documented local airport and account for time to reach it. Keep the last night within reach of the flight.',
+    'For the itinerary include route:{returnAirport,bases:[{name,lat,lng,nights,stops:[[place,activity]],sources:[url],transfer,hotel}],exit}. Use route in place of an itinerary array. returnAirport is the IATA code of the airport flying home. Give approximate numeric city-centre coordinates for each base. Order the bases, use positive integer nights adding up to exactly '+trip.nights+'. The app calculates check-in and checkout dates. Do not count transfer days twice.',
+    'Give 2–4 specific stops per base in day order, enough for every week. Name a landmark, market, walk or day trip, what to do and where to eat. Cite a local source on every base. Keep each activity under 24 words. Plan easy arrival days, short hops on moving days, rest and weather alternatives.',
+    'Each transfer is from the previous base (first from arrival airport); exit is the last base to the airport home. Format {mode,minutes,url,fare:{amount,currency,unit}}. Give a specific mode and approximate journey time in whole minutes from the cited operator or local guide. Include fare only with an explicit published one-way rate in ISO currency, unit adult or group. Omit unsupported fields. Do not invent fares or connections.',
+    'For hotel at each base give a costs.hotel roomNight rate scoped to that place and stay, with note and booking URL. Supply fx once per currency. Do not price the whole stay using only the first hotel. Keep intercity travel separate from daily local transit. For different entry and exit airports omit round-trip flight quotes and rates.'
+  ].join(' ')
   const entryRules = trip.passport && trip.residence ? [
     'Prioritize entry. Search an official destination immigration or embassy source for this passport. Treat authorityHint only as a search lead. Use an exact cited government URL in visaUrl. If an official fee is published, include costs.visa with an explicit zero only when this entire stay is expressly free of fees.',
     'In visa state the documented tourist route (exemption, visa, ETA, etc.), maximum stay and next step. Count arrival and departure using calendarDays, flag stays that may exceed validity or cross a rule change. Check if residence changes eligibility or where to apply. If unverified, explain what still needs checking, retaining any documented baseline. Do not assume an exception, permit validity or an extension. Never promise entry.',
@@ -194,21 +239,21 @@ function request(trip) {
     'In routeReason explain why travelling from this airport actually makes sense, including a routing advantage or drawback for these dates. Use up to 20 words. Never invent schedules. In name use one short base city or island. Put side trips inside the itinerary.',
     // Compact stops let the server calculate a complete calendar for every
     // destination using the same response.
-    'Always include itinerary, an array of [named local place, specific activity] pairs in travel order. Plan ' +
+    regional ? regionalGuide : 'Always include itinerary, an array of [named local place, specific activity] pairs in travel order. Plan ' +
       Math.min(mode === 'prices' ? 6 : 5, Math.max(1, trip.nights - 1)) +
       ' distinct stages between arrival and departure. The app adds airport days and assigns calendar dates. For one night suggest one short outing. For multi-week stays make each stage a neighbourhood or base with multiple stops and local experiences. Respect pace, group and interests. Use 12–24 words per stage for discovery. For a single destination give a fuller plan with morning and evening options. No dates or invented opening hours. Put local evidence URLs in sources.'
   ].join(' ')
   const discovery = [
     mode === 'country'
-      ? 'Research ONLY the selected country. Rank 1 to 3 suitable cities inside that country. Copy its supplied country name exactly into every pick. Choose a practical gateway airport for each and consider onward travel.'
+      ? 'Research ONLY the selected country. Compare up to six different routes with different practical arrival airports when feasible. Copy its supplied country name exactly into every pick. Prefer distinct regional itineraries to variations of the same city.'
       : [
-          'Explore worldwide from the departure airport. Find three distinct countries. First compare at least eight feasible routes across multiple regions mentally. Seek one easy journey, one contrasting region and one less obvious excellent match. Avoid nearby variations on the same trip.',
+          'Explore worldwide from the actual departure city. Research six distinct countries when feasible. Compare at least twelve plausible routes across multiple regions. Include an easy nearby option, established regional circuits, a contrasting region and less obvious matches. Aim for at least five well-supported choices. Return fewer if the constraints or sources genuinely rule others out. Never pad with weak results.',
           'geography.leads give directions and approximate distances to example cities only. Do not reuse those distances in output. Look beyond them. Check route feasibility, advisories and season given this departure. Omit impractical or unsafe options.',
           trip.alternatives ? 'EXCLUDE every airport AND country in recentDestinations, including aliases.' :
-            'Prefer new countries over recentDestinations. Reuse at most one strong match, only when justified by this departure or preferences.'
+            'Prefer new countries when fit is comparable. Keep strong matches even if previously suggested when they fit the actual origin, dates and interests.'
         ].join(' '),
     'Use season, travel time, realistic group budget fit, entry constraints, interests, weather, pace, style and dislikes. Respect exclusions. Avoid claiming budget fit if prices are unknown. Prefer specific places that fit the requested experiences and explain what distinguishes each pick.',
-    'Return {"destinations":[...]} with each object containing {id,name,country,lat,lng,start,end,fit,routeReason,why,tradeoff,visa,visaUrl,weather,transfers,sights:[string,string],itinerary,sources:[url],quotes:[],costs:{}}. id is a real three-letter gateway airport code, lat and lng are numeric destination coordinates. Give each pick relevant local sources. fit is "strong", "good" or "stretch" for this profile, season and practical routing. Within a tier the app prefers shorter distances.',
+    'Return {"destinations":[...]} with each object containing {id,name,country,lat,lng,start,end,fit,routeReason,why,tradeoff,visa,visaUrl,weather,transfers,sights:[string,string],'+(regional?'route':'itinerary')+',sources:[url],quotes:[],costs:{},fx:[]}. id is a real three-letter gateway airport code, lat and lng are numeric destination coordinates. Give each pick relevant local sources. fit is "strong", "good" or "stretch" for this profile, season and practical routing. Within a tier the app prefers practical regional routes for long trips, then shorter distances.',
     trip.duration
       ? 'The user chose a departure window and duration. The midpoint start and end are examples. Choose the best departure from firstDeparture through lastDeparture inclusive for each pick. Add exactly nights to that date for the return, even for month stays. Returns can fall outside the departure months.'
       : 'Keep the same nights. Shift BOTH dates together within the supplied inclusive window only for a concrete benefit.',
@@ -218,7 +263,7 @@ function request(trip) {
   const goal = {
     discover: discovery, country: discovery,
     prices: [
-      'For this one destination and exact dates return {origin,id,quotes:[],costs:{},fx:[],why,tradeoff,routeReason,sights:[string],itinerary,visa,visaUrl,weather,transfers,sources:[url,...]}. Echo the origin and destination airport id exactly. Keep the selected country, city and gateway unchanged.',
+      'For this one destination and exact dates return {origin,id,quotes:[],costs:{},fx:[],why,tradeoff,routeReason,sights:[string],'+(regional?'route':'itinerary')+',visa,visaUrl,weather,transfers,sources:[url,...]}. Echo the origin and destination airport id exactly. Keep the selected country, city and gateway unchanged.',
       'Prioritize return flights from the origin and stays matching the requested hotel style, rooms and group budget. Compare qualifying offers. When full totals are unavailable, look for published seasonal round trips and nightly room rates. Check airport transfer fares, public transit and daily meal costs separately.',
       'Also give a local guide even if prices are missing. Match the travel dates, interests, weather, exclusions and pace. In why suggest a specific activity and a neighbourhood to stay in. In tradeoff identify a practical drawback for these travellers. Use at most 35 words each. For sights give 2 to 4 named local places, not categories. Include direct source URLs for this guide. Never promise entry or budget fit.'
     ].join('\n'),
@@ -228,8 +273,9 @@ function request(trip) {
     ].join('\n'),
     itinerary: [
       'Plan only the selected destination. Return {"days":[{"date":"YYYY-MM-DD","end":"YYYY-MM-DD","title":"...","activities":["...","..."],"places":["...","..."],"sources":[url]}],"note":"...","sources":[url,...]}.',
-      'Cover every day from start through end including arrival and departure. Through 7 nights give each date its own row with end=date. For longer trips, group consecutive dates into up to 8 inclusive ranges. No gaps or overlaps.',
-      'Give practical, named stops in walkable clusters and brief activities matched to the preferences. Include one local food suggestion and a short logistics note. Cite current local sources. Never claim confirmed hours, prices or bookings.'
+      'Cover every day from start through end including arrival and departure. Through 35 nights give each date its own row with end=date. For longer trips group consecutive dates into short ranges of at most a week. No gaps or overlaps.',
+      trip.route ? 'Follow the exact route and change bases on check-in dates. Do not combine dates across overnight bases. Begin with the arrival airport and finish at returnAirport. State the transport mode and realistic transfer time on every moving day.' : '',
+      'Cluster nearby named stops with a specific morning, afternoon and evening plan, food or nightlife where relevant, slower days and weather alternatives. Use local sources on each day. Do not repeat filler. Check opening days and realistic journey times. Never claim confirmed hours, prices or bookings.'
     ].join('\n')
   }[mode]
   return {
@@ -549,14 +595,130 @@ function planningCosts(item, trip, target, parsed, sources) {
 function details(item, trip, target, parsed, references) {
   const sources = [...references]
   const visa = entryDetails(item, trip, target, parsed, sources)
-  const quotes = quotesFor(item.quotes, trip, target, parsed)
+  let quotes = quotesFor(item.quotes, trip, target, parsed)
   const costs = planningCosts(item, trip, target, parsed, sources)
+  const route = regionalRoute(item, trip, target, parsed, sources)
+  const planned = route ?? trip.route
+  const multi = planned?.bases.length > 1
+  const openJaw = planned && planned.returnAirport !== target.id
+  // A one-city supplier quote cannot be used to price several check-ins.
+  // Never guess an amount for a missing leg or double the first transfer.
+  if (multi || openJaw || (item.route && !route)) {
+    const invalid = !route && !trip.route
+    quotes = quotes.filter(q => !invalid && !(q.kind === 'hotel' && multi) && !(q.kind === 'flight' && openJaw))
+    if (multi || invalid) delete costs.hotel
+    if (openJaw || invalid) delete costs.flight
+    delete costs.transfer
+  }
+  if (route) {
+    const [arrival, ...rest] = route.bases
+    const components = {
+      transfer: [arrival.transfer?.cost, route.exit?.cost],
+      intercity: rest.map(base => base.transfer?.cost),
+      hotel: route.bases.map(base => base.hotel)
+    }
+    for (const [key, parts] of Object.entries(components)) {
+      if (!parts.length || !parts.every(part => part?.total > 0)) continue
+      const total = Math.round(parts.reduce((sum, part) => sum + part.total, 0) * 100) / 100
+      if (total > 1e9) continue
+      costs[key] = {total, estimated: true, url: parts[0].url,
+        note: key === 'hotel' ? 'Combined room rates for all overnight stops. See itinerary.' :
+          'All '+parts.length+' journeys for the group. See itinerary for individual fares.'}
+    }
+  }
   const weather = sources.length ? prose(item.weather, 550) : ''
   const transfers = sources.length ? prose(item.transfers, 550) : ''
   return {
-    weather, transfers, ...visa, costs, quotes,
+    weather, transfers, ...visa, costs, quotes, ...(route && {route}),
     sources: unique([...sources, ...quotes.map(q => parsed.lookup(q.url))])
   }
+}
+
+// Time and fare data must point to an actual result of this web search.
+// Local currency amounts are useful even when conversion cannot be verified.
+function transferDetails(raw, item, trip, parsed, sources) {
+  const link = parsed.lookup(raw?.url)
+  const mode = prose(raw?.mode, 90)
+  if (!link || !mode) return
+  sources.push(link)
+  const leg = {mode, url: link.url}
+  if (inRange(raw.minutes, 1, 2880)) leg.minutes = raw.minutes
+  const fare = raw.fare
+  if (!record(fare) || !['adult','group'].includes(fare.unit) || !currencies.has(fare.currency) ||
+      !Number.isFinite(fare.amount) || fare.amount <= 0 || fare.amount > 1e9) return leg
+  const total = fare.amount * (fare.unit === 'adult' ? trip.adults : 1)
+  if (total > 1e9 || total < 0.01) return leg
+  leg.fare = {currency: fare.currency, total: Math.round(total * 100) / 100}
+  const fx = [item.fx].flat().find(rate => rate?.currency === fare.currency && rate.rate > 0 &&
+    Number.isFinite(rate.rate) && parsed.lookup(rate.url) && parsed.lookup(rate.url).url !== link.url)
+  if (fare.currency === trip.currency || fx) {
+    const converted = fare.currency === trip.currency ? total : total * fx.rate
+    if (converted >= 0.01 && converted <= 1e9) {
+      leg.cost = {total: Math.round(converted * 100) / 100, url: link.url}
+      if (fare.currency !== trip.currency) sources.push(parsed.lookup(fx.url))
+    }
+  }
+  return leg
+}
+
+function regionalRoute(item, trip, target, parsed, sources) {
+  const route = routeShape(item.route, target, trip)
+  if (!route || (trip.route && JSON.stringify(route) !== JSON.stringify(trip.route))) return
+  const links = []
+  for (const [i, base] of route.bases.entries()) {
+    const raw = item.route.bases[i]
+    const stops = list(raw.stops).slice(0, 10).map(stopPair)
+      .map(([place, activity]) => [prose(place, 100), prose(activity, 300)])
+      .filter(([place, activity]) => place && activity)
+    const refs = parsed.references(raw, stops)
+    if (!refs.length || !stops.length) return
+    if (Number.isFinite(raw.lat) && Math.abs(raw.lat) <= 90 &&
+        Number.isFinite(raw.lng) && Math.abs(raw.lng) <= 180) Object.assign(base, {lat: raw.lat, lng: raw.lng})
+    links.push(...refs)
+    const transfer = transferDetails(raw.transfer, item, trip, parsed, links)
+    const hotel = raw.hotel?.unit === 'roomNight' &&
+      planningCosts({costs:{hotel: raw.hotel}, fx: item.fx}, {...trip, nights:base.nights}, target, parsed, links).hotel
+    Object.assign(base, {sources: refs, places: stops.map(s => s[0]), activities: stops.map(s => s[1]),
+      ...(transfer && {transfer}), ...(hotel && {hotel})})
+  }
+  route.exit = transferDetails(item.route.exit, item, trip, parsed, links)
+  sources.push(...links)
+  return route
+}
+
+function regionalCalendar(route, trip, target) {
+  const days = []
+  for (const [index, base] of route.bases.entries()) {
+    const from = index ? route.bases[index-1].name : target.id
+    const transfer = base.transfer
+    const movement = transfer ? transfer.mode + ' from ' + from + ' to ' + base.name +
+      (transfer.minutes ? ' · about ' + transfer.minutes + ' min' : '') + '.' :
+      'Check the connection from ' + from + ' to ' + base.name + ' before arranging check-in.'
+    const arrival = {date: base.start, end: base.start, base: base.name,
+      title: (index ? 'On to ' : 'Arrival in ') + base.name, activities: [movement], places: [], sources: base.sources}
+    days.push(arrival)
+    const full = base.nights - 1
+    if (full === 0) {
+      arrival.activities.push(base.activities[0])
+      arrival.places.push(base.places[0])
+      continue
+    }
+    const count = Math.min(full, base.places.length)
+    for (let j = 0; j < count; j++) {
+      const date = iso(day(base.start) + (1 + Math.floor(j * full / count)) * DAY)
+      const end = iso(day(base.start) + Math.floor((j + 1) * full / count) * DAY)
+      const begin = Math.floor(j * base.places.length / count)
+      const through = Math.floor((j + 1) * base.places.length / count)
+      const places = base.places.slice(begin, through)
+      days.push({date, end, base: base.name, title: places[0], places,
+        activities: base.activities.slice(begin, through), sources: base.sources})
+    }
+  }
+  const last = route.bases.at(-1)
+  days.push({date: target.end, end: target.end, base: last.name, title: 'Fly home from '+route.returnAirport,
+    activities: ['Allow time from '+last.name+' to '+route.returnAirport+' for the flight to '+trip.origin+'.'],
+    places: [], sources: route.exit ? [{url:route.exit.url, title:route.exit.mode}] : []})
+  return {days, planKind:'itinerary', planNote:'A route for your dates. Rebuild the itinerary for a closer look at each day.'}
 }
 
 // A compact ordered route is part of every initial request. Allocate calendar
@@ -639,10 +801,11 @@ function discover(trip, parsed) {
     if (!why || !tradeoff || !sights.length) continue
     const info = details(item, trip, item, parsed, sources)
     if (!info.sources.length) continue
+    const plan = info.route ? regionalCalendar(info.route, trip, item) : firstItinerary(item, trip, item, sources)
     const pick = {
       ...location, start: item.start, end: item.end, why, tradeoff, sights, ...info,
       ...routeInfo(trip, location, sources.length ? prose(item.routeReason) : ''),
-      ...firstItinerary(item, trip, item, sources)
+      ...plan
     }
     destinations.push(pick)
     const tier = ['strong', 'good', 'stretch'].indexOf(item.fit)
@@ -666,11 +829,17 @@ function itinerary(trip, parsed) {
     const title = prose(item.title, 100), activities = shortList(item.activities), places = shortList(item.places)
     const travelDay = item.date === trip.start || end === trip.end
     if (!title || !activities.length || (!places.length && !travelDay)) fail(502, invalidPlan)
-    days.push({ date: item.date, end, title, activities, places,
-      sources: parsed.references(item, [item.title, item.activities, item.places]) })
+    const base = trip.route?.bases.find(b => b.start <= item.date && item.date < b.end) ??
+      (item.date === trip.end ? trip.route?.bases.at(-1) : undefined)
+    if ((base && end >= base.end && item.date !== trip.end) ||
+        (trip.route && trip.nights <= 35 && cursor !== last) ||
+        (trip.nights > 35 && last - cursor > DAY * 6)) fail(502, invalidPlan)
+    const refs = parsed.references(item, [item.title, item.activities, item.places])
+    if (trip.route && !travelDay && !refs.length) fail(502, noEvidence)
+    days.push({ date: item.date, end, title, activities, places, ...(base && {base: base.name}), sources: refs })
     cursor = last + DAY
   }
-  if (cursor !== day(trip.end) + DAY || days.length > 8) fail(502, invalidPlan)
+  if (cursor !== day(trip.end) + DAY) fail(502, invalidPlan)
   const sources = unique([...parsed.references(parsed.data, [parsed.data.note]), ...days.flatMap(d => d.sources)])
   if (!sources.length) fail(502, noEvidence)
   return { days, sources, note: prose(parsed.data.note) }
@@ -713,7 +882,7 @@ function prices(trip, parsed) {
     ...(refs.length && tradeoff && { tradeoff }),
     ...(refs.length && sights.length && { sights }),
     ...routeInfo(trip, target, refs.length ? prose(item.routeReason) : ''),
-    ...firstItinerary(item, trip, target, refs),
+    ...(info.route ? regionalCalendar(info.route, trip, target) : firstItinerary(item, trip, target, refs)),
     ...info, sources: info.sources.length ? info.sources : parsed.all.slice(0, 6),
     note: info.quotes.length ? priceNote : 'No public result confirmed a full group total for these dates. Check current offers directly with each provider.'
   }
@@ -944,4 +1113,3 @@ export async function research(req, body, signal, send = planRequest) {
     controller.abort()
   }
 }
-

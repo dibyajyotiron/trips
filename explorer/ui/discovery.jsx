@@ -4,7 +4,7 @@ import {countryIdentity} from './map-countries.mjs'
 import {resolveCountry} from './countries.mjs'
 import {InterestIcon} from './profile.jsx'
 import {timingLabel,durationLabel} from './dates.mjs'
-import {costs,range,nights,money,links,planUsageURL} from './planner.mjs'
+import {costs,range,nights,money,links,planUsageURL,dateLabel} from './planner.mjs'
 import {review} from './journey.mjs'
 import {Photo} from './photography.jsx'
 
@@ -65,6 +65,13 @@ export function Form({q,change,open,submit,origin,planEnabled,pick,clear,busy,au
    <button className="preference" type="button" onClick={()=>open('profile')}><IdentificationCard/><span>{profile?'Passport · Residence':'Visa & preferences'}<strong title={profile?q.passport+' passport · '+q.residence+' resident':''}>{profile?<><span className="profileFull">{q.passport+' passport · '+q.residence+' resident'}</span><span className="countryPair">{shortProfile}</span></>:'Add countries'}</strong></span><CaretRight/></button>
   </div>
  </div>
+ {nights(q)>=14&&<label className="stayStyle">Route style
+  <select aria-label="Route style" value={q.routeStyle||'weekly'} onChange={e=>change({routeStyle:e.target.value})}>
+   <option value="weekly">Move about once a week</option>
+   <option value="slow">Fewer moves</option>
+   <option value="one">Stay in one place</option>
+  </select>
+ </label>}
  <div className="intent">
   <div className="between"><label htmlFor="wish">What’s your kind of trip?</label><button type="button" className="textLink" onClick={()=>open('profile')}><SlidersHorizontal/>{q.interests.length?'Edit interests':'Preferences'}</button></div>
   <textarea spellCheck={false} id="wish" rows="2" {...bind('notes')} maxLength={1000} placeholder="A quiet cove by day, live jazz after dark…"/>
@@ -89,19 +96,62 @@ export function CountryName({d}){
  const {name,flag}=countryIdentity(d)
  return <span className="countryName">{flag&&<span aria-hidden="true">{flag}</span>}{name}</span>
 }
-export function Cards({items,q,choose,keep,isKept,openCompare,back,again,spotlight,area,alternatives,busy}){
- const [order,setOrder]=useState('fit')
+function RouteSummary({d}){
+ const bases=d.route?.bases
+ if(!bases?.length)return null
+ return <div className="routeSummary">
+  <small>{nights(d)+1} days · {bases.length} {bases.length===1?'base':'stops'}</small>
+  <span>{bases.map(b=>b.name+' ('+b.nights+'n)').join(' → ')}</span>
+ </div>
+}
+function Leg({leg,from,to}){
+ const time=leg?.minutes
+ const duration=time?[Math.floor(time/60)?Math.floor(time/60)+'h':'',time%60?time%60+'m':''].filter(Boolean).join(' '):''
+ const amount=leg?.fare?new Intl.NumberFormat('en-GB',{style:'currency',currency:leg.fare.currency,currencyDisplay:'code',maximumFractionDigits:2,minimumFractionDigits:0}).format(leg.fare.total):''
+ return <div className="transferCard">
+  <span>{from} → {to}</span>
+  <small>{[leg?.mode||'Check connections',duration&&'About '+duration,amount?amount+' estimated for the group':'Fare to check'].filter(Boolean).join(' · ')}</small>
+  {leg?.url&&<a className="textLink" href={leg.url} target="_blank" rel="noreferrer">Check transport <ArrowUpRight/></a>}
+ </div>
+}
+export function RouteDetails({d,q}){
+ const {bases,returnAirport,exit}=d.route||{}
+ if(!bases?.length)return null
+ const hotels=links(d,q).filter(r=>r.kind==='hotel')
+ return <section className="routeDetails" aria-label="Overnight stops and transfers">
+  {bases.map((base,i)=>{
+   const day=nights({start:d.start,end:base.start})+1
+   const prev=i?bases[i-1].name:d.id
+   return <article key={base.start} className="routeStop">
+    <small>Day {day} · {dateLabel(base.start)} – {dateLabel(base.end)}</small>
+    <h4>{base.name} · {base.nights} {base.nights===1?'night':'nights'}</h4>
+    <Leg leg={base.transfer} from={prev} to={base.name}/>
+    <div className="inline">{hotels.filter(r=>bases.length===1||(r.city===base.name&&r.start===base.start)).map(r=>
+     <a className="textLink" key={r.id} href={r.url} target="_blank" rel="noreferrer">{r.name} <ArrowUpRight/></a>)}</div>
+    {base.hotel&&<a className="textLink" href={base.hotel.url} target="_blank" rel="noreferrer">
+     Stay estimate · {money(base.hotel.total,q)} <ArrowUpRight/></a>}
+   </article>
+  })}
+  <article className="routeStop">
+   <small>Day {nights(d)+1} · {dateLabel(d.end)}</small>
+   <h4>Fly home · {returnAirport} → {q.origin}</h4>
+   <Leg leg={exit} from={bases.at(-1).name} to={returnAirport}/>
+  </article>
+ </section>
+}
+export function Cards({items,q,choose,keep,isKept,openCompare,back,again,spotlight,area,more,busy,initialOrder='fit',onOrder}){
+ const [order,setOrder]=useState(initialOrder)
  const sorted=order==='fit'?items:[...items].sort((a,b)=>order==='distance'?(a.distanceKm??Infinity)-(b.distanceKm??Infinity):costs(b,q).count-costs(a,q).count)
  return <section className="stack fade shortlist">
  <div className="between readerTools"><button className="textLink" onClick={back}><ArrowLeft/>Edit search</button>{items.length>1&&<button className="textLink" onClick={openCompare}><Scales/>Compare trips</button>}</div>
  <div className="listTitle"><h2>{area?'Around '+area:'From '+(q.originName||q.origin)}</h2><p>{q.origin} · {timingLabel(q)} · {durationLabel(q)}</p></div>
  <div className="sortLine">
- <select value={order} aria-label="Sort destinations" onChange={e=>setOrder(e.target.value)}>
+ <select value={order} aria-label="Sort destinations" onChange={e=>{setOrder(e.target.value);onOrder?.(e.target.value)}}>
   <option value="fit">Best match</option>
   {items.some(d=>d.distanceKm>0)&&<option value="distance">Nearest first</option>}
   <option value="coverage">Most prices found</option>
  </select>
- {!area&&<button className="findMore" title="Exclude countries suggested in the last seven days" disabled={busy} onClick={alternatives}><Shuffle/>New countries</button>}
+ <small>{items.length} {items.length===1?'route':'routes'}</small>
  </div>
  {sorted.map(d=>{
   const c=costs(d,q)
@@ -112,15 +162,18 @@ export function Cards({items,q,choose,keep,isKept,openCompare,back,again,spotlig
     <button className="keepPlace" aria-label={'Save '+d.name} onClick={()=>keep(d)}><BookmarkSimple weight={isKept(d)?'fill':'regular'}/></button>
    </div>
    <button className="cardBody" onClick={()=>choose(d)}>
-    <div className="flightMeta"><span>{q.origin} → {d.id}</span>{range(d)}{d.distanceKm>0&&<span title="Approximate one-way distance in a straight line">{d.distanceKm.toLocaleString()} km</span>}</div>
+    <div className="flightMeta"><span>{q.origin} → {d.id}</span>{range(d)}{d.route?.returnAirport&&d.route.returnAirport!==d.id?<span>{d.route.returnAirport} → {q.origin}</span>:!d.route&&d.distanceKm>0&&<span title="Approximate one-way distance in a straight line">{d.distanceKm.toLocaleString()} km</span>}</div>
+    <RouteSummary d={d}/>
     <p>{d.why}</p>
-    {d.routeReason&&<small className="routeNote"><AirplaneTilt/>{d.routeReason}</small>}
+    {!d.route&&d.routeReason&&<small className="routeNote"><AirplaneTilt/>{d.routeReason}</small>}
     <div className="between tally"><div><small>{c.count?c.caption:'Trip costs'}</small><b>{c.count?c.amount:'Check prices'}</b></div><span>{d.days?.length?'View trip':'Explore'} <CaretRight/></span></div>
    </button>
   </div>
  })}
+ {!area&&<button className="secondary moreCountries" title="Find more destinations and keep this shortlist" disabled={busy||!more} onClick={more}><Shuffle/>New countries</button>}
+ {!area&&<small className="historyHint">Add new countries to these results. Each search uses your ChatGPT plan.</small>}
  <button className="secondary" disabled={busy} onClick={again}><ArrowsClockwise/>Research again</button>
- {!area&&<small className="historyHint">New countries excludes up to 24 recent suggestions. Research again allows a returning favourite if it still fits.</small>}</section>
+ </section>
 }
 function locationHref(name,d){
  return 'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent([name,d.name,d.country].join(', '))
@@ -139,6 +192,10 @@ function Property({d,quote}){
  </div>
 }
 export function Stays({d,q}){
+ if(d.route?.bases?.length>1)return <div className="stays">
+  <Buildings/><div><b>Stays in {d.route.bases.length} places</b>
+  <small>Use the check-in and checkout dates for each stop in your itinerary.</small></div>
+ </div>
  const hotel=(d.quotes||[]).find(v=>v.kind==='hotel'&&v.photo)||d.quotes?.find(v=>v.kind==='hotel')
  const target=hotel?.url||links(d,q).find(l=>l.kind==='hotel')?.url
  return <div className="stays">
@@ -178,7 +235,7 @@ export function Hero({d,q,open}){
   <div className="heroBlock">
    <Cover d={d}/>
    <div className="heroType">
-    <div className="destinationHead"><CountryName d={d}/><span className="airCode">{q.origin} → {d.id}</span></div>
+    <div className="destinationHead"><CountryName d={d}/><span className="airCode">{q.origin} → {d.id}{d.route?.returnAirport&&d.route.returnAirport!==d.id?' · '+d.route.returnAirport+' → '+q.origin:''}</span></div>
     <h2>{d.name}</h2>
     <div className="inline">
      <button type="button" onClick={()=>open('gallery')}><Images/>Photos</button>
@@ -186,6 +243,7 @@ export function Hero({d,q,open}){
     </div>
    </div>
   </div>
+  <RouteSummary d={d}/>
  </div>
 }
 export function Checking({status,stop,mode,auto,setAuto}){
@@ -194,7 +252,7 @@ export function Checking({status,stop,mode,auto,setAuto}){
  return <div className="checking" role="status">
  {(research||scheduled||prices)&&<div className="between"><div className="inline"><div className="orbitIcon"/><div>
  <b>{research?'Researching your trip':scheduled?'Preparing research':'Checking partner rates'}</b>
- <small>{scheduled||research?'ChatGPT · Routes, costs, entry and itinerary':'Round trip and full stay'}</small></div></div>
+ <small>{scheduled||research?'ChatGPT · Routes, costs, entry and itinerary':'Available flight and hotel offers'}</small></div></div>
  <button aria-label="Cancel price check" className="circle" onClick={stop}><X/></button></div>}
  {(error||providerError)&&<small className="alertText">{error||providerError}</small>}
  {error&&status.planLimit&&<a className="textLink" href={planUsageURL} target="_blank" rel="noopener noreferrer">ChatGPT plan usage <ArrowUpRight/></a>}

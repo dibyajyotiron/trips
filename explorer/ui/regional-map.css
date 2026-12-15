@@ -1,0 +1,24 @@
+.globe .mapTop .routeSwitch {color:#f9dfaf}
+.globe .mapTop .routeSwitch[aria-pressed=true] {background:#f4d8a8;color:#1a1917}
+.globe .stayPin span em {
+ display:grid;place-items:center;width:21px;height:21px;border-radius:50%;background:#e6e9e9;
+ color:#131a20;font-size:12px;font-style:normal;font-weight:700
+}
+.globe .stayPin.hot span em {background:#f3cf8b}
+.globe .mapHint.staySteps {
+ display:flex;pointer-events:auto;z-index:5;gap:2px;padding:1px 3px;
+ border-radius:22px;background:#0c121aec;color:#f3eee6;max-width:82%
+}
+.globe .staySteps span {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 6px}
+.globe .staySteps button {width:34px;height:34px;border-radius:50%;font-size:24px;flex:none}
+.globe .staySteps button:hover:not(:disabled) {background:#ffffff20}
+.globe .staySteps button:disabled {opacity:.4}
+
+.searchForm .stayStyle {
+ display:flex;align-items:center;justify-content:space-between;gap:8px;
+ font-size:14px;color:var(--soft);padding:4px 3px 0
+}
+.searchForm .stayStyle select {
+ width:auto;max-width:71%;padding:8px 10px;background:#ffffff0b;
+ border:1px solid var(--line);border-radius:10px;color:var(--ink);font-size:14px
+}

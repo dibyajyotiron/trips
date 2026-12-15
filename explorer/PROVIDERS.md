@@ -12,12 +12,15 @@ The Mac app passes saved settings to its local service through a private pipe at
 
 ## How the comparison works
 
-1. The server validates the dates, adults, currency and destination before sending anything to a supplier. Discovery prices up to five accepted results, two destinations concurrently. Selecting a country uses the same checks. A manual request prices a single destination.
+1. The server validates the dates, adults, currency and destination before sending anything to a supplier. Discovery prices up to eight accepted results, two destinations concurrently. Selecting a country uses the same checks. A manual request prices a single destination.
 2. Each connected supplier receives only the fields it needs for that exact trip. Google, Skyscanner and Wego use the selected India or UAE booking market. Flights use economy cabin. The requested display currency is independent of the market. No ChatGPT cookies, passport, residence, notes, preferences or provider secrets are sent to another supplier.
-3. The server keeps up to three distinct offers per supplier and category, with a timestamp and a fee note. No currency conversion or substitution of one-way, per-person or single-night offers for a whole trip is performed. A missing price stays missing. This snapshot cannot guarantee the cheapest fare or a bookable rate.
-4. A quote with `subtotal: true` is incomplete. Keep it out of final trip totals and comparisons with tax-inclusive prices. Estimates in the research response are separate. Check room details, taxes, baggage and the checkout price directly before booking.
+3. The server returns up to 50 flight offers and three stays per supplier. The same flight can appear with multiple sellers. Complete fares take priority. Within that group Trips keeps the cheapest offer from each named seller before filling remaining space with other fares. The list is a snapshot of the results returned to Trips. Other options can appear on the provider’s site.
+4. An outbound-only choice, an unsettled search or a flight missing schedule details is marked `partial`. A pre-tax hotel offer is marked `subtotal`. Neither is used as a confirmed total. ChatGPT can supply a separate estimate when no complete quote matches. Check room details, taxes, baggage and the checkout price directly before booking.
+5. If the return departs from a different airport, Trips skips supplier calls that would price a round trip through the wrong airport. For multiple bases, use the links for each stay. A single hotel for all nights would misstate the cost.
 
-Dates on the links open as search parameters or search text. A provider can reset the destination, dates, occupancy or currency during a redirect. In particular, the public Wego route page can require re-entering dates. The authorized Wego API supplies a dated search URL with flight results. The app does not scrape booking sites, follow provider redirects server-side or make reservations.
+Flight times use the local time at each airport. Fares cover the selected party and currency. Trips never multiplies a group fare by the number of adults.
+
+**Search links** open a new search. Providers can reset the dates, occupancy or currency during a redirect. For Wego, Trips prefers the dated URL issued by the API. Without that link it opens the Wego flight form, where you may need to enter dates again. **Booking links** lead to a particular offer and may expire. Trips only uses a booking link when a supplier supplied it for that fare on an approved HTTPS domain. Trips makes no reservations.
 
 ## Coverage and optional server configuration
 
@@ -25,9 +28,9 @@ Access and fees vary by provider. The Mac app handles credential storage for the
 
 | Provider | Environment | Coverage and limitations |
 | --- | --- | --- |
-| Google via SerpApi | `SERPAPI_KEY` | Round-trip search prices for outbound choices and one-room stays with a reported tax-inclusive total. Select and reconfirm a specific return on Google Flights. SerpApi is an independent service. |
+| Google via SerpApi | `SERPAPI_KEY` | The first round-trip search shows outbound options and a search price. Pick a return on Google Flights to confirm the itinerary and total. Hotel searches cover one room with a reported tax-inclusive price. SerpApi is an independent service. |
 | Skyscanner | `SKYSCANNER_API_KEY` and optionally `SKYSCANNER_HOTEL_IDS` | Live flight pricing for a single booking covering both legs. Stays require the approved API and a map of gateway codes to Skyscanner place entity IDs. Hotel totals are held out as subtotals because tax inclusion varies by market. |
-| Wego | **Sign in with Wego** or optionally `WEGO_ACCESS_TOKEN` | Flight prices precede payment fees. Hotel prices use the full stay total plus additional per-night taxes reported by Wego. Coordinates enable a destination-area search. |
+| Wego | **Sign in with Wego** or optionally `WEGO_ACCESS_TOKEN` | Trips reads one page of up to 50 flight results. It checks up to three itineraries for detailed offers and pairs each seller with its own fare. Other itineraries appear as previews. Check payment fees before booking. Hotel prices use the full stay total plus additional per-night taxes reported by Wego. |
 | Agoda | `AGODA_SITE_ID`, `AGODA_API_KEY`, `AGODA_API_URL`, `AGODA_CITY_IDS` | Affiliate Lite requires the exact HTTPS endpoint assigned by Agoda on its affiliate API host. Never use the legacy HTTP endpoint. Only one-room stays with matching booking links qualify. The advertised daily rate times the number of nights is a **pre-tax subtotal**. |
 
 Trips uses Wego’s public OAuth client with PKCE, a proof tied to this sign-in, and a loopback callback. Only the initiating session can claim the connection. Its access token stays in local server memory until expiry, disconnect or server shutdown, with a maximum lifetime of eight hours. Trips discards identity and refresh tokens. A separately configured server-wide `WEGO_ACCESS_TOKEN` remains available until removed from server configuration.
@@ -40,7 +43,7 @@ The two ID maps are JSON objects. A key is a three-letter destination gateway ai
 
 Trips has no local daily or per-minute search quota. ChatGPT and each supplier enforce their own limits. Supplier checks stop after 15 seconds per destination and reject more than nine adults or four rooms. Research assumes two adults per room and rounds up. Missing configuration means zero supplier requests.
 
-For each destination a single comparison can send up to two requests to SerpApi, six to Skyscanner, nine to Wego and one to Agoda. This includes limited polling and Wego’s optional handoff link. Five destinations with every connection could make 90 HTTP requests. These are separate from ChatGPT searches. HTTP 429 pauses further requests to that supplier for the affected connection until the supplied retry time, or one minute by default.
+For each destination a single comparison can send up to two requests to SerpApi, six to Skyscanner, twelve to Wego and one to Agoda. This includes limited polling, Wego’s optional search link and three fare detail requests. Eight destinations with every connection could make 168 HTTP requests. These are separate from ChatGPT searches. HTTP 429 pauses further requests to that supplier for the affected connection until the supplied retry time, or one minute by default.
 
 Run `node --test explorer/providers.test.mjs explorer/pricing.test.mjs explorer/wego.test.mjs` from the project folder. These tests use simulated supplier responses and require no real account.
 
@@ -48,5 +51,5 @@ Run `node --test explorer/providers.test.mjs explorer/pricing.test.mjs explorer/
 
 - [SerpApi Google Flights](https://serpapi.com/google-flights-api) and [Google Hotels](https://serpapi.com/google-hotels-api)
 - [Skyscanner Live Prices](https://developers.skyscanner.net/docs/flights-live-prices/quick-start), [price units](https://developers.skyscanner.net/docs/getting-started/enums), [Stays](https://developers.skyscanner.net/docs/hotels-live-prices/overview) and [tax display policies](https://developers.skyscanner.net/docs/hotels-live-prices/prices-breakdown)
-- [Wego OAuth](https://agents.wego.com/authentication/), [flights](https://agents.wego.com/api/flights/get-flight-search-results/), [hotels](https://agents.wego.com/api/hotels/get-hotel-search-results/) and [rate limits](https://agents.wego.com/api/rate-limits/)
+- [Wego OAuth](https://agents.wego.com/authentication/), [flight snapshots](https://agents.wego.com/api/flights/get-flight-search-results/), [fare details](https://agents.wego.com/api/flights/get-flight-trip/), [dated search links](https://agents.wego.com/api/flights/get-flight-search-link/), [hotels](https://agents.wego.com/api/hotels/get-hotel-search-results/) and [rate limits](https://agents.wego.com/api/rate-limits/)
 - [Agoda Affiliate Lite API 2.0](https://partners.agoda.com/Content/Documents/AffiliateLiteApi/Affiliate_Lite_API_V2.0.pdf)

@@ -356,7 +356,7 @@ test('Almaty retains regional booking and immigration links, even if the model w
   await assert.rejects(run([shifted], { ...prices, destination: pick }), fails(502))
 })
 
-test('country mode narrows discovery to 1–3 selected-country cities and retains visa and routing context', async () => {
+test('country mode compares up to six selected-country routes and retains visa and routing context', async () => {
   const body = { ...trip, mode: 'country', country: 'Albania' }
   const weather = 'Mild afternoons are typical in this season.'
   const transfers = 'Check flight connections and take the airport bus.'
@@ -379,9 +379,9 @@ test('country mode narrows discovery to 1–3 selected-country cities and retain
   assert.deepEqual(city.sources, [link, entry])
   await assert.rejects(run([sourced({ destinations: picks }, [link, entry])],
     { ...body, country: 'Mexico' }), fails(502, /city/))
-  const near = ['AAA', 'BBB', 'CCC', 'DDD'].map(id => ({ ...picks[0], id, name: 'City ' + id }))
+  const near = ['AAA', 'BBB', 'CCC', 'DDD', 'EEE', 'FFF', 'GGG'].map(id => ({ ...picks[0], id, name: 'City ' + id }))
   const many = await run([sourced({ destinations: near }, [link])], body)
-  assert.equal(many.destinations.length, 3)
+  assert.equal(many.destinations.length, 6)
 })
 
 test('separates estimated rates from checked web totals and computes group costs with cited exchange rates', async () => {
@@ -697,7 +697,7 @@ test('fresh-country mode excludes repeated countries, aliases, and airports with
   const body = { ...trip, recentDestinations }
   const normal = await run([event], body)
   assert.equal(normal.destinations[0].id, 'KTM')
-  assert.equal(normal.destinations.length, 2, 'normal discovery keeps at most one recent country')
+  assert.equal(normal.destinations.length, 3, 'normal discovery keeps matching countries even after previous searches')
   const fresh = await run([event], { ...body, alternatives: true })
   assert.deepEqual(fresh.destinations.map(d => d.id), ['KTM'])
   assert.equal((await run([event])).destinations.length, 3)
@@ -845,4 +845,126 @@ test('a visa needs official evidence for this destination and a matching trip, n
   for (const patch of [{ origin:'DXB' }, { country:'Germany' }, { id:'TBS' }, {start:'2090-02-03'}]) {
     for (const body of [entry, prices]) await assert.rejects(run([sourced(patch, [link])], body), fails(502))
   }
+})
+
+const longTrip = {...trip, start:'2090-02-01', end:'2090-03-01', currency:'USD', flex:0}
+const regionalGuide = {title:'Local tourism office', url:'https://visitors.example.org/guide'}
+const train = {title:'Local transport operator', url:'https://rail.example.org/fares'}
+const conversion = {title:'FX', url:'https://rates.example.org/convert'}
+const hotelPages = ['north','coast','south'].map(city=>({title:'Stay in '+city,url:'https://www.agoda.com/'+city}))
+const routeLinks = [regionalGuide, train, conversion, ...hotelPages]
+function regionalPick() {
+  const travel = (minutes,amount) => ({mode:'Train',minutes,url:train.url,fare:{amount,currency:'EUR',unit:'adult'}})
+  const bases = [
+    ['Hanoi',9,'Old Quarter','Visit the covered market and sample local noodles.'],
+    ['Da Nang',9,'Marble Mountains','Take the morning shuttle and walk the lower trail.'],
+    ['Ho Chi Minh City',10,'Ben Thanh Market','Explore the flower stalls in the early morning.']
+  ].map(([name,nights,place,activity],i)=>({
+    name,nights,stops:[[place,activity]],sources:[regionalGuide.url],transfer:travel(i?480:50,10+i),
+    hotel:{amount:50+i,unit:'roomNight',currency:'USD',note:'Seasonal price',url:hotelPages[i].url}
+  }))
+  Object.assign(bases[0],{lat:21.03,lng:105.85})
+  Object.assign(bases[1],{lat:190,lng:200})
+  return {...destinations[0], id:'HAN',name:'Hanoi',country:'Vietnam',lat:21.03,lng:105.85,
+    start:longTrip.start,end:longTrip.end,sources:[regionalGuide.url],fit:'strong',
+    route:{returnAirport:'SGN',bases,exit:travel(55,7)},fx:[{currency:'EUR',rate:1.2,url:conversion.url}],
+    costs:{flight:{currency:'USD',amount:200,unit:'adult',url:'https://www.wego.com/flights/ccu-han',note:'Return flight'},
+      hotel:bases[0].hotel,transfer:{currency:'USD',amount:30,unit:'adultOneWay',url:train.url,note:'One way'}}}
+}
+
+test('long discovery invites six distinct countries and ranks documented multi-region routes above a comparable nearby resort',async()=>{
+  const vietnam=regionalPick()
+  const choices=[['KTM','Nepal'],['CMB','Sri Lanka'],['BKK','Thailand'],['KUL','Malaysia'],['DPS','Indonesia']]
+    .map(([id,country])=>({...destinations[0],id,name:country,country,lat:23,lng:88,fit:'strong',start:longTrip.start,end:longTrip.end}))
+  let request
+  const results=await research({},longTrip,undefined,(_,query)=>{
+    request=query
+    return stream([sourced({destinations:[...choices,vietnam]},[...routeLinks,link,{url:vietnam.costs.flight.url,title:'Flight'}])])
+  })
+  const inputs=JSON.parse(request.input)
+  assert.match(request.instructions,/six distinct countries/i)
+  assert.match(request.instructions,/overland/)
+  assert.ok(inputs.geography.regionalOptions.some(option=>option.country==='Vietnam'))
+  assert.equal(results.destinations.length,6)
+  const pick=results.destinations[0]
+  assert.equal(pick.id,'HAN')
+  assert.equal(pick.route.returnAirport,'SGN')
+  assert.deepEqual(pick.route.bases.map(base=>[base.start,base.end]),[
+    ['2090-02-01','2090-02-10'],['2090-02-10','2090-02-19'],['2090-02-19','2090-03-01']
+  ])
+  assert.equal(pick.route.bases[0].lat,21.03)
+  assert.equal(pick.route.bases[1].lat,undefined)
+  assert.equal(pick.costs.flight,undefined)
+  assert.equal(pick.costs.hotel.total,9*50+9*51+10*52)
+  assert.equal(pick.costs.transfer.total,40.8)
+  assert.equal(pick.costs.intercity.total,55.2)
+  assert.equal(pick.route.bases[1].transfer.fare.currency,'EUR')
+  assert.equal(pick.route.bases[1].transfer.fare.total,22)
+  assert.equal(pick.days.at(-1).title,'Fly home from SGN')
+  assert.match(pick.days.at(-1).activities[0],/CCU/)
+  let cursor=Date.parse(longTrip.start)
+  for(const row of pick.days){
+    assert.equal(Date.parse(row.date),cursor)
+    cursor=Date.parse(row.end)+86400000
+  }
+  assert.equal(cursor,Date.parse(longTrip.end)+86400000)
+})
+
+test('one missing transfer or room rate cannot produce a whole-route estimate',async()=>{
+  const selected=regionalPick()
+  selected.route.bases[1].transfer.url='https://unverified.example.org/train'
+  selected.route.bases[1].hotel.url='https://www.agoda.com/unverified'
+  const [result]=(await run([sourced({destinations:[selected]},routeLinks)],longTrip)).destinations
+  assert.equal(result.route.bases[1].transfer,undefined)
+  assert.equal(result.costs.intercity,undefined)
+  assert.equal(result.costs.hotel,undefined)
+  assert.doesNotMatch(JSON.stringify(result),/unverified/)
+  for(const change of [r=>r.bases[0].nights++,r=>r.returnAirport='DXB',r=>r.bases[1].sources=[]]){
+    const unsafe=regionalPick()
+    change(unsafe.route)
+    const [missing]=(await run([sourced({destinations:[unsafe]},routeLinks)],longTrip)).destinations
+    assert.equal(missing.route,undefined)
+    assert.equal(missing.costs.hotel,undefined)
+    assert.equal(missing.costs.transfer,undefined)
+  }
+})
+
+test('detailed itinerary accepts a cited plan for every day of a month and keeps the overnight schedule',async()=>{
+  const target=regionalPick()
+  const body={...longTrip,mode:'itinerary',destination:target}
+  const days=Array.from({length:29},(_,i)=>({
+    date:new Date(Date.parse(longTrip.start)+i*86400000).toISOString().slice(0,10),
+    title:'Local walk',activities:['Explore the market and walk the waterfront.'],places:['Market'],sources:[regionalGuide.url]
+  }))
+  const plan=await research({},body,undefined,(_,query)=>{
+    const input=JSON.parse(query.input)
+    assert.equal(input.route.returnAirport,'SGN')
+    assert.deepEqual(input.route.bases[0],{name:'Hanoi',nights:9,start:'2090-02-01',end:'2090-02-10'})
+    assert.doesNotMatch(query.input,/Seasonal price|rail\.example|agoda\.com|Old Quarter/)
+    return stream([sourced({days},routeLinks)])
+  })
+  assert.equal(plan.days.length,29)
+  assert.equal(plan.days[9].base,'Da Nang')
+  assert.equal(plan.days.at(-1).base,'Ho Chi Minh City')
+  const grouped=[{...days[0],end:days[1].date},...days.slice(2)]
+  await assert.rejects(run([sourced({days:grouped},routeLinks)],body),fails(502))
+  target.route.bases[0].nights=32
+  await assert.rejects(run([],body),fails(400))
+})
+
+test('a month can be tailored to weekly stays, a slower route, or a single base',async()=>{
+ const item=regionalPick()
+ const one={...item,id:'KUL',country:'Malaysia',name:'Kuala Lumpur',route:{
+  returnAirport:'KUL',bases:[{...item.route.bases[0],name:'Kuala Lumpur',nights:28}]
+ }}
+ for(const routeStyle of ['weekly','slow','one']){
+  let sent
+  const result=await research({}, {...longTrip,routeStyle},undefined,(_,query)=>{
+   sent=query
+   return stream([sourced({destinations:[one,item]},[...routeLinks,link])])
+  })
+  assert.equal(JSON.parse(sent.input).routeStyle,routeStyle)
+  assert.equal(result.destinations[0].id,routeStyle==='one'?'KUL':'HAN')
+ }
+ await assert.rejects(run([completed()],{...longTrip,routeStyle:'unknown'}),fails(400))
 })

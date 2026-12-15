@@ -3,7 +3,9 @@ import { Plus,Minus,CrosshairSimple,Sun,SunHorizon,MoonStars,MagnifyingGlass,Arr
 import { cart,rotate,coordinates,curve,geography,renderer,clamp,routeView,overview,flight,drawCountries } from './map.mjs'
 import {layoutPins} from './labels.mjs'
 import {countryIdentity,pinCaption} from './map-countries.mjs'
+import {mapBases,frameBases} from './regional-map.mjs'
 import './globe-motion.css'
+import './regional-map.css'
 
 const reduced=()=>matchMedia('(prefers-reduced-motion: reduce)').matches
 const homeView=p=>overview(p,[])
@@ -101,12 +103,24 @@ export default function Globe({origin,results,active,spotlight=null,researching=
  const [lighting,setLighting]=useState(0)
  const lightModes=[['Daylight',Sun],['Night lights',MoonStars],['Show sunrise',SunHorizon]]
  const [lightLabel,LightIcon]=lightModes[lighting]
- const focus=spotlight||active
- const routes=results.map(placeKey).join('|')
- const territory=countryIdentity(focus || selected)
- const places=[origin,...results].map(p=>({...pinCaption(p),p}))
+ const territory=countryIdentity(spotlight||active||selected)
+ const itinerary=mapBases(active,territory.atlas)
+ const routeID=itinerary.length?[origin.id,active.id,active.start,active.end,...itinerary.map(p=>p.name)].join('|'):''
+ const [tour,setTour]=useState(null)
+ const regional=!!routeID&&tour?.id===routeID&&!spotlight
+ useEffect(()=>{setTour(null)},[routeID])
+ const focus=regional?itinerary[tour.index]:spotlight||active
+ const routes=regional?'local:'+itinerary.map(placeKey).join('|'):results.map(placeKey).join('|')
+ const places=regional?itinerary.map((p,i)=>({p,name:p.name,atlas:territory.atlas,flag:String(i+1),line:p.dates})):
+  [origin,...results].map(p=>({...pinCaption(p),p}))
+ const visit=index=>{
+  const stop=itinerary[index]
+  if(!stop)return
+  setTour({id:routeID,index})
+  controls.current.track({lon:stop.lng,lat:stop.lat,zoom:8})
+ }
  const choices=[...new Set(places.slice(1).map(d=>d.atlas).filter(Boolean))]
- latest.current={origin,results,focus,country,selected:territory.atlas,choices,lighting,researching,routes}
+ latest.current={origin:regional?itinerary[0]:origin,results:regional?itinerary.slice(1):results,regional,focus,country,selected:territory.atlas,choices,lighting,researching,routes}
  useEffect(()=>{
   let frame=0,hold=0,closed=false,inView=true,drag=null,hover='',r=0,cx=0,cy=0,last=0
   let intro=!reduced()&&!results.length&&!researching,started=0,journey=null,preview=null
@@ -172,7 +186,7 @@ export default function Globe({origin,results,active,spotlight=null,researching=
   function draw(t){
    frame=0;clearTimeout(hold)
    if(closed||document.hidden||!inView)return
-   const {origin,focus,results,selected,choices,lighting,researching,routes}=latest.current
+   const {origin,focus,results,selected,choices,lighting,researching,routes,regional}=latest.current
    const dt=Math.min(64,t-last||16);last=t
    const noMotion=reduced()
    const w=outer.clientWidth,h=outer.clientHeight,ratio=Math.min(window.devicePixelRatio||1,1.85)
@@ -257,12 +271,22 @@ export default function Globe({origin,results,active,spotlight=null,researching=
    const key=placeKey(origin)+'|'+routes+'|'+placeKey(focus)
    if(routeKey!==key){
     routeKey=key;routeTime=t
-    tracks=origin.unmapped?[]:results.filter(p=>origin.id!==p.id)
+    tracks=regional?results.map((p,i)=>({id:p.id,points:curve(i?results[i-1]:origin,p)})):
+      origin.unmapped?[]:results.filter(p=>origin.id!==p.id)
       .map(p=>({id:p.id,points:curve(origin,p)}))
       .sort((a,b)=>Number(a.id===focus?.id)-Number(b.id===focus?.id))
    }
    const elapsed=t-routeTime
    for(const [i,track] of tracks.entries()){
+    if(regional){
+     // Schematic connections between stays, not flight paths or navigation.
+     const progress=noMotion?1:smooth(clamp((elapsed-i*120)/450,0,1))
+     ctx.save();ctx.setLineDash([4,4])
+     drawRoute(ctx,track.points.map(project),true,false,null,progress)
+     ctx.restore()
+     if(progress<1)moving=true
+     continue
+    }
     const hot=focus?.id===track.id
     const lead=focus?hot:Math.floor(elapsed/5500)%tracks.length===i
     const phase=lead&&!noMotion?Math.max(0,elapsed%5500-650)/4850:null
@@ -406,7 +430,7 @@ export default function Globe({origin,results,active,spotlight=null,researching=
  const first=useRef(true)
  useEffect(()=>{
   if(first.current){first.current=false;return}
-  controls.current.frame(active?routeView(origin,active):overview(origin,results),!active&&!results.length)
+  controls.current.frame(regional?frameBases(itinerary):active?routeView(origin,active):overview(origin,results),!active&&!results.length)
  },[placeKey(origin),placeKey(active),routes])
  useEffect(()=>{
   if(!spotlight){controls.current.preview(null);return}
@@ -419,32 +443,36 @@ export default function Globe({origin,results,active,spotlight=null,researching=
   <canvas ref={lands} className="boundaries" aria-hidden="true"/>
   <canvas aria-label="Drag to rotate. Select a country to check prices." ref={paths} className="routes"/>
   {places.map(({p,name,flag,atlas,line},i)=>{
-    const cost=i?showCost(p):null
+    const cost=regional?p.nights+(p.nights===1?" night":" nights"):i?showCost(p):null
     const value=cost&&cost!==p.id?cost:''
-    const info=[name,p.name,p.id,i?value:'Origin'].filter(Boolean).join(' · ')
+    const info=regional?['Stay '+(i+1),name,line,value].join(' · '):[name,p.name,p.id,i?value:'Origin'].filter(Boolean).join(' · ')
     const inspect=()=>controls.current.inspect(p,atlas),leave=()=>controls.current.inspect(null)
     return <button key={p.id} title={info} aria-label={info} hidden data-pin={i}
-      className={'pin '+(i?'':'home ')+(focus?.id===p.id?'hot':'')}
+      className={'pin '+(regional?'stayPin ':i?'':'home ')+(focus?.id===p.id?'hot':'')}
       onPointerEnter={e=>e.pointerType!=='touch'&&inspect()} onPointerLeave={leave}
       onFocus={inspect} onBlur={leave}
-      onClick={()=>{leave();i?choose(p):controls.current.track(homeView(origin))}}>
+      onClick={()=>{leave();regional?visit(i):i?choose(p):controls.current.track(homeView(origin))}}>
       <i/><span>
        {flag&&<em aria-hidden="true">{flag}</em>}
        <b>{name}</b>
-       <small>{!i&&<strong aria-hidden="true">↗ </strong>}{line}</small>
+       <small>{!regional&&!i&&<strong aria-hidden="true">↗ </strong>}{line}</small>
        {value&&<small className="mapPrice">{value}</small>}
       </span>
     </button>
   })}
   <output ref={tip} className="mapTip" hidden/>
   <div className="mapTop"><button onClick={onSearch}><MagnifyingGlass/> Find a country</button>
-   <button onClick={()=>controls.current.track({lon:12,lat:48,zoom:2.8})}>Europe</button></div>
+   {routeID?<button className="routeSwitch" aria-pressed={regional} onClick={()=>setTour(regional?null:{id:routeID,index:0})}>
+    {regional?'Show flights':'View '+itinerary.length+' stays'}</button>:
+    <button onClick={()=>controls.current.track({lon:12,lat:48,zoom:2.8})}>Europe</button>}</div>
   <div className="mapTools">
-   <button title="Recenter on departure" aria-label="Recenter on departure" onClick={()=>controls.current.track(homeView(origin))}><CrosshairSimple/></button>
+   <button title={regional?'Fit stays':'Recenter on departure'} aria-label={regional?'Fit stays':'Recenter on departure'} onClick={()=>controls.current.track(regional?frameBases(itinerary):homeView(origin))}><CrosshairSimple/></button>
    <button title={lightLabel} aria-label="Change lighting" onClick={()=>setLighting(value=>(value+1)%lightModes.length)}><LightIcon/></button>
    <button title="Zoom in" aria-label="Zoom in" onClick={()=>controls.current.zoom(1.32)}><Plus/></button><button title="Zoom out" aria-label="Zoom out" onClick={()=>controls.current.zoom(.76)}><Minus/></button>
    <button title="Expand map" aria-label="Toggle full map" onClick={onFull}>{full?<ArrowsInSimple/>:<ArrowsOutSimple/>}</button>
   </div>
-  <div className="mapHint">{territory.name?<><strong>{territory.flag} {territory.name}</strong><i/>{focus?origin.id+' → '+focus.id:'Selected'}</>:<>Drag to rotate <i/> Select a country for prices</>}</div>
+  <div className={'mapHint'+(regional?' staySteps':'')}>{regional?<><button aria-label="Previous stay" disabled={!tour.index} onClick={()=>visit(tour.index-1)}>‹</button>
+   <span aria-live="polite">{territory.flag} {focus.name} · {tour.index+1}/{itinerary.length}</span>
+   <button aria-label="Next stay" disabled={tour.index+1===itinerary.length} onClick={()=>visit(tour.index+1)}>›</button></>:territory.name?<><strong>{territory.flag} {territory.name}</strong><i/>{focus?origin.id+' → '+focus.id:'Selected'}</>:<>Drag to rotate <i/> Select a country for prices</>}</div>
  </section>
 }

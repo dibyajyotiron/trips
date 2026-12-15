@@ -149,3 +149,24 @@ test('a hover over a country reveals its flag and a tap returns the exact atlas 
  assert.equal(tapped,'India')
  assert.equal(tip.hidden,true)
 })
+
+test('map tours follow the actual stay sequence and restore the active long-haul flight',async t=>{
+ const {render,step,w}=scene(t,true)
+ const d={...target,id:'MAD',country:'Spain',name:'Madrid',lat:40.42,lng:-3.7,route:{bases:[
+  {name:'Madrid',nights:7,start:'2027-02-01',end:'2027-02-08'},
+  {name:'Seville',nights:6,start:'2027-02-08',end:'2027-02-14'},
+  {name:'Barcelona',nights:8,start:'2027-02-14',end:'2027-02-22'}
+ ]}}
+ render({active:d,results:[d]})
+ const flight=step().radius
+ const click=async selector=>{w.document.querySelector(selector).click();await new Promise(f=>setTimeout(f,10));return step()}
+ const view=await click('.routeSwitch')
+ assert.ok(view.radius>flight)
+ assert.equal(w.document.querySelectorAll('.stayPin').length,3)
+ assert.match(w.document.querySelector('.staySteps').textContent,/Madrid/)
+ await click('[aria-label="Next stay"]')
+ assert.match(w.document.querySelector('.staySteps').textContent,/Seville/)
+ assert.match(w.document.querySelector('.stayPin.hot').textContent,/6 nights/)
+ await click('.routeSwitch')
+ assert.equal(w.document.querySelectorAll('.stayPin').length,0)
+})

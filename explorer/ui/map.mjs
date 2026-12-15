@@ -62,7 +62,10 @@ export function routeView(origin,destination){
 export function overview(origin,results){
  if(!results.length)return {lon:origin.lng+11,lat:clamp(origin.lat-2,-61,61),zoom:1}
  if(results.length===1)return routeView(origin,results[0])
+ // A long, accumulated shortlist still draws every marker. Bound only the
+ // cubic search for camera candidates and score each against the full list.
  const places=(origin.unmapped?results:[origin,...results]).map(cart)
+ const candidates=places.length>18?Array.from({length:18},(_,i)=>places[Math.round(i*(places.length-1)/17)]):places
  let best,score=-1
  const test=v=>{
   const center=unit(v)
@@ -77,13 +80,13 @@ export function overview(origin,results){
    score=value
   }
  }
- for(const [i,a] of places.entries()){
+ for(const [i,a] of candidates.entries()){
   test(a)
-  for(let j=i+1;j<places.length;j++){
-   const b=places[j]
+  for(let j=i+1;j<candidates.length;j++){
+   const b=candidates[j]
    test(a.map((v,t)=>v+b[t]))
-   for(let k=j+1;k<places.length;k++){
-    const [x,y,z]=a.map((v,t)=>v-b[t]),[l,m,n]=a.map((v,t)=>v-places[k][t])
+   for(let k=j+1;k<candidates.length;k++){
+    const [x,y,z]=a.map((v,t)=>v-b[t]),[l,m,n]=a.map((v,t)=>v-candidates[k][t])
     const normal=[y*n-z*m,z*l-x*n,x*m-y*l]
     test(normal);test(normal.map(v=>-v))
    }

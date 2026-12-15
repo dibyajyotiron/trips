@@ -6,7 +6,7 @@ import { providerLinks } from './provider-links.mjs'
 const validDay = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
   Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value
 
-function supplierInput(body, target, selected) {
+function supplierInput(body, target, selected, route) {
   const { origin, originName, adults = 1, currency = 'INR', flex = 0 } = body
   if (!target || !Number.isFinite(target.lat) || !Number.isFinite(target.lng)) return
   const useOriginal = selected && target.start == null && target.end == null
@@ -17,12 +17,15 @@ function supplierInput(body, target, selected) {
       Date.parse(end) - Date.parse(body.end) !== Date.parse(start) - Date.parse(body.start)) return
   return validatePriceTrip({
     origin, market: body.market || 'IN', originCity: originName || undefined, destination: target.id, city: target.name, country: target.country,
-    lat: target.lat, lng: target.lng, start, end, adults, rooms: Math.ceil(adults / 2), currency
+    lat: target.lat, lng: target.lng, start, end, adults, rooms: Math.ceil(adults / 2), currency,
+    ...(route?.returnAirport && { returnAirport: route.returnAirport }),
+    ...(route?.bases?.length > 1 && { multiStop: true })
   })
 }
 
 function matching(q, trip) {
-  return q && (q.kind === 'flight' || (q.kind === 'hotel' && q.rooms === trip.rooms &&
+  return q && ((q.kind === 'flight' && (!trip.returnAirport || trip.returnAirport === trip.destination)) ||
+    (q.kind === 'hotel' && !trip.multiStop && q.rooms === trip.rooms &&
       (q.nights === undefined || q.nights === trip.nights))) &&
     Number.isFinite(q.total) && q.total > 0 && q.currency === trip.currency &&
     q.start === trip.start && q.end === trip.end && q.adults === trip.adults &&
@@ -34,11 +37,12 @@ function mergeQuotes(web, supplier, trip) {
   const distinct = new Map()
   for (const q of [...supplier, ...web]) {
     if (!matching(q, trip)) continue
-    const key = JSON.stringify([q.kind, q.provider, q.title, q.total, q.url])
+    const key = JSON.stringify([q.kind, q.provider, q.title, q.total, q.url, q.seller, q.legs, q.airlines])
     if (!distinct.has(key)) distinct.set(key, q)
   }
   return [...distinct.values()].sort((a, b) =>
-    a.kind.localeCompare(b.kind) || Number(!!a.subtotal) - Number(!!b.subtotal) || a.total - b.total)
+    a.kind.localeCompare(b.kind) || Number(!!(a.partial || a.subtotal)) - Number(!!(b.partial || b.subtotal)) ||
+    Number(a.sourceType !== 'supplier') - Number(b.sourceType !== 'supplier') || a.total - b.total)
 }
 
 export function withPrices(research, comparePrices, providerStatus) {
@@ -57,6 +61,13 @@ export function withPrices(research, comparePrices, providerStatus) {
     const selected = mode === 'prices'
 
     async function enrich(data, destination) {
+      const route = data.route || destination?.route
+      const split = route?.returnAirport && route.returnAirport !== destination?.id
+      const multiple = route?.bases?.length > 1
+      if (split || multiple) {
+        const relevant = kind => !(kind === 'flight' && split || kind === 'hotel' && multiple)
+        data = { ...data, quotes: (data.quotes || []).filter(q => relevant(q.kind)) }
+      }
       const fallback = (status, note, links = []) => ({
         ...data, links,
         sourcesStatus: providers.map(({ id, name, configured }) => configured
@@ -64,12 +75,13 @@ export function withPrices(research, comparePrices, providerStatus) {
           : { id, name, status: 'unconfigured', note: 'Open the supplier search to check prices.' })
       })
       let trip
-      try { trip = supplierInput(body, destination, selected) } catch { /* Preserve research below. */ }
+      try { trip = supplierInput(body, destination, selected, route) } catch { /* Preserve research below. */ }
       if (!trip || queried.has(trip.destination)) {
         return fallback('unavailable', 'Supplier search unavailable for these trip details.')
       }
       queried.add(trip.destination)
       const links = providerLinks(trip)
+      if (split && multiple) return fallback('unavailable', 'Use the multi-city search and check each stay separately.', links)
       if (!available) return fallback('unconfigured', '', links)
       try {
         const extra = await comparePrices(trip, signal)
@@ -85,11 +97,11 @@ export function withPrices(research, comparePrices, providerStatus) {
     }
 
     if (selected) return enrich(result, body.destination)
-    const destinations = result.destinations.slice(0, 5)
+    const destinations = result.destinations.slice()
     // Process two destinations at a time and retain ChatGPT's original rank.
     let next = 0
     async function worker() {
-      while (next < destinations.length) {
+      while (next < Math.min(destinations.length, 8)) {
         signal?.throwIfAborted()
         const i = next++
         destinations[i] = await enrich(destinations[i], destinations[i])

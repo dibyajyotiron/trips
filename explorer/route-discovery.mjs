@@ -47,7 +47,27 @@ export function searchGeography(trip) {
       if (sectors.size === 5) break
     }
   }
-  return { from: from.name, country: from.country, leads }
+  const result = { from: from.name, country: from.country, leads }
+  if (trip.nights >= 14) {
+    // Longer trips need more than a list of nearby airports. Show the model
+    // where it can investigate a through route, including both endpoints.
+    const groups = new Map()
+    for (const airport of airports) {
+      const key = countryKey(airport.country)
+      if (key === countryKey(from.country) || wasShown(trip.recentDestinations, airport)) continue
+      const line = geography(from, airport)
+      if (line.km > radius * 1.6) continue
+      if (!groups.has(key)) groups.set(key, [])
+      groups.get(key).push({ airport, km: line.km })
+    }
+    result.regionalOptions = [...groups.values()].filter(group => group.length >= 3)
+      .map(group => {
+        group.sort((a,b) => a.km - b.km)
+        return {country: group[0].airport.country, nearestKm: group[0].km,
+          gateways: group.slice(0, 7).map(({airport}) => airport.id + ' ' + airport.name)}
+      }).sort((a,b) => a.nearestKm - b.nearestKm)
+  }
+  return result
 }
 
 export function routeInfo(trip, target, explanation) {
@@ -58,24 +78,31 @@ export function routeInfo(trip, target, explanation) {
   return { routeReason: explanation || fallback, distanceKm: line?.km ?? null }
 }
 
-// Rank by fit, then by straight-line distance within a tier. If the response
-// omitted tiers, preserve the model's order. New countries always come first.
+// A repeat is a tie-breaker unless the traveller explicitly asks for new
+// countries. A normal search may still return excellent prior suggestions.
 export function rankRoutes(destinations, trip, tiers) {
-  if (trip.mode === 'country') return destinations.slice(0, 3)
+  const scoped = trip.mode === 'country'
   const countries = new Set()
   const order = destinations.map((pick, index) => ({
-    pick, index, repeated: !!wasShown(trip.recentDestinations, pick)
+    pick, index, repeated: !scoped && !!wasShown(trip.recentDestinations, pick)
   })).filter(item => !item.repeated || !trip.alternatives)
-  const weighted = order.every(({ pick }) => tiers.has(pick) && pick.distanceKm != null)
-  order.sort((a,b) => Number(a.repeated) - Number(b.repeated) ||
-    (weighted && (tiers.get(a.pick) - tiers.get(b.pick) ||
-      a.pick.distanceKm - b.pick.distanceKm)) || a.index - b.index)
-  let alreadyRepeated = false
-  return order.flatMap(({pick, repeated}) => {
+  const weighted = order.every(({pick}) => tiers.has(pick) && pick.distanceKm != null)
+  function style(pick) {
+    if (trip.nights < 14 || !pick.route?.bases?.length) return 0
+    const count = pick.route.bases.length
+    if (trip.routeStyle === 'one') return count === 1 ? 2 : -1
+    if (count < 2) return 0
+    const ideal = trip.routeStyle === 'slow' ? 12 : 7
+    return 1 + Math.min(ideal, trip.nights/count) / Math.max(ideal, trip.nights/count)
+  }
+  order.sort((a,b) => (weighted && tiers.get(a.pick) - tiers.get(b.pick)) ||
+    style(b.pick) - style(a.pick) || Number(a.repeated) - Number(b.repeated) ||
+    (!scoped && weighted && a.pick.distanceKm - b.pick.distanceKm) || a.index - b.index)
+  if (scoped) return order.slice(0, 6).map(item => item.pick)
+  return order.flatMap(({pick}) => {
     const key = countryKey(pick.country)
-    if (countries.has(key) || (repeated && alreadyRepeated)) return []
-    if (repeated) alreadyRepeated = true
+    if (countries.has(key)) return []
     countries.add(key)
     return [pick]
-  }).slice(0, 5)
+  }).slice(0, 8)
 }

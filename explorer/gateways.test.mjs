@@ -66,4 +66,3 @@ test('cross-border gateways keep the true airport city, country and an explicit 
     assert.equal(byId.get(code).via, undefined)
   }
 })
-

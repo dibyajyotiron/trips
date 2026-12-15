@@ -2,14 +2,17 @@ import React,{useRef,useState,useEffect} from 'react'
 import {ArrowUpRight,ArrowLeft,ArrowRight,BookmarkSimple,GlobeHemisphereEast,MapPin,MagnifyingGlass,UserCircle,Check,X,Sun,Train,IdentificationCard as Passport,Plus,CopySimple,OpenAiLogo,CaretDown,CaretRight,ArrowsClockwise,NotePencil,Scales,Buildings,AirplaneTilt,CalendarBlank,Users,SlidersHorizontal,Wallet,Minus,Clock,Compass} from '@phosphor-icons/react'
 import {gateways,airports} from './gateways.mjs'
 import {names} from './map.mjs'
-import {links,fields,unitFor,costs,money,range,dateLabel,keyFor,nights,today,shift} from './planner.mjs'
+import {eligibleHotelQuote,links,unitFor,costs,money,range,dateLabel,keyFor,nights,today,shift} from './planner.mjs'
 export function Logo(){return <svg className="logo" viewBox="-330 -330 660 660" aria-hidden="true">
  <circle r="275" fill="none" stroke="#f1ca8d" strokeWidth="26" strokeDasharray="1515 213" transform="rotate(-25)"/>
  {[0,90,180,270].map(a=><path d="M0 -240V-313" key={a} transform={'rotate('+a+')'} stroke="#f1ca8d" strokeWidth="25"/>)}
  <g transform="rotate(42)"><path d="M-6 -302 Q0 -318 6 -302 L160 126 Q167 144 150 136 L9 72 Q0 68 -9 72 L-150 136 Q-167 144 -160 126Z" fill="#fffaf0"/><path d="M0 -310Q3 -310 6 -302L160 126Q167 144 150 136L9 72Q4 70 0 70Z" fill="#e6c485"/></g>
 </svg>}
 export function Link({href,children,className}){
- try{if(new URL(href).protocol!=='https:')return null}catch{return null}
+ try{
+  const url=new URL(href)
+  if(url.protocol!=='https:'||url.username||url.password||obsoleteWegoLink(url))return null
+ }catch{return null}
  return <a className={className} href={href} target="_blank" rel="noreferrer noopener">{children}<ArrowUpRight/></a>
 }
 export function Sheet({title,close,children,wide}){
@@ -52,7 +55,9 @@ export {Profile} from './profile.jsx'
 export {Form,Cards} from './discovery.jsx'
 import {entryOffice} from '../entry-office.mjs'
 import {countryIdentity} from './map-countries.mjs'
-import {CountryName,Fly,Hero,Things,Checking,Stays,Cover} from './discovery.jsx'
+import {FlightBoard} from './flight-offers.jsx'
+import {flightLink,obsoleteWegoLink} from './flight-offers.mjs'
+import {CountryName,Fly,Hero,Things,Checking,Stays,Cover,RouteDetails} from './discovery.jsx'
 export function Sources({items}){
  if(!items?.length)return null
  return <details className="disclose"><summary>Research sources ({items.length})</summary>
@@ -60,7 +65,7 @@ export function Sources({items}){
 }
 export function Connections({providers,desktop,wego,onConnect}){
  return <div className="connections">
- <p>Connect Wego with your browser to check flights and hotels for the places you select. Wego receives dates, airports, destination coordinates, market, party size and currency. A shortlist checks up to five destinations.</p>
+ <p>Connect Wego with your browser to check flights and hotels for the places you select. Wego receives dates, airports, destination coordinates, market, party size and currency. A shortlist checks up to eight destinations.</p>
  <button className={wego?'secondary':'primary'} onClick={onConnect}>{wego?'Disconnect Wego':'Sign in with Wego'}<ArrowUpRight/></button>
  <small>Separate from ChatGPT. Some services require partner approval and may charge for searches.</small>
  {providers.map(p=><div key={p.id}><div className="between"><b>{p.name}</b><small className={p.configured?'good':''}>{p.configured?'Configured':'Search link only'}</small></div><small>{p.note}</small></div>)}
@@ -78,7 +83,7 @@ export function Budget({q,d,update,showEntry}){
   {c.total>0&&<div className="breakdown">{c.rows.map((r,i)=>r.total>0&&<i key={r.key} data-cost={r.key} style={{width:100*r.total/c.total+'%'}} title={r.title+' · '+money(r.total,q)}/>)}</div>}
   {(!!c.count||d.researchedAt||d.why)&&c.rows.map(r=><div className="costRow" key={r.key}>
    <div className="between"><b><i className="swatch" data-cost={r.key}/>{r.title}</b>{r.total==null?(r.key==='visa'?<button className="textLink" onClick={showEntry}>{d.visaFee?d.visaFee.currency+' '+d.visaFee.amount+' / adult':'Check entry'}<CaretRight/></button>:<span className="noQuote">{['flight','hotel'].includes(r.key)?'No quote':'Unpriced'}</span>):<span>{r.estimate?'≈ ':''}{money(r.total,q)}</span>}</div>
-   {r.source&&<small><Link href={r.source.url}>{r.estimate?'Research estimate':r.source.provider+' · '+(r.source.sourceType==='web'?'Web reference':'Price check')}</Link> {r.source.note}</small>}
+   {r.source&&<small><Link href={r.key==='flight'?flightLink(r.source,links(d,q).filter(l=>l.kind==='flight')):r.source.url}>{r.estimate?'Research estimate':r.source.provider+' · '+(r.source.sourceType==='web'?'Web reference':'Price check')}</Link> {r.source.note}</small>}
    {r.manual&&<small>Entered by you{r.factor>1?' · '+money(+d.entered[r.key],q)+' × '+r.factor:''}</small>}
   </div>)}
   <small>{q.adults} adult{q.adults===1?'':'s'} · {Math.ceil(q.adults/2)} room{q.adults>2?'s':''} · {nights(d)} night{nights(d)===1?'':'s'} · {q.currency}</small>
@@ -99,20 +104,23 @@ export function Budget({q,d,update,showEntry}){
   </details>
  </div>
 }
-function Offers({q,d,open,refresh,online,onConnect}){
- const matches=d.links?.length?d.links:links(d,q)
+function StaysAndSources({q,d}){
+ const matches=links(d,q).filter(l=>l.kind==='hotel')
+ const multi=d.route?.bases?.length>1
+ const hotels=(d.quotes||[]).filter(v=>v.kind==='hotel'&&eligibleHotelQuote({...v,subtotal:false},d,q))
  return <>
- <div className="between"><h4>Flights and hotels</h4><button className="textLink" onClick={()=>open('providers')}>Connections <CaretRight/></button></div>
- {!online&&<div className="feedInfo"><small>Open a search below or connect Wego to check rates in Trips.</small><button onClick={onConnect} className="textLink">Connect Wego <ArrowUpRight/></button></div>}
- {online&&<button className="secondary" onClick={refresh}><ArrowsClockwise/>Refresh partner prices</button>}
- {['flight','hotel'].map(k=><div key={k} className="offers">
- <b>{k==='flight'?<AirplaneTilt/>:<Buildings/>}{k==='flight'?'Round trip':'Full stay'}</b>
- {k==='hotel'&&<Stays {...{q,d}}/>}
- {d.quotes?.filter(v=>v.kind===k).map(offer=><div key={offer.id}>
-  <Link href={offer.url}>{offer.provider} · {money(offer.total,q)} {offer.subtotal?'subtotal':''}</Link><small>{offer.title} · {new Date(offer.checkedAt).toLocaleString()} · {offer.note}</small>
- </div>)}
- <div className="chips">{matches.filter(l=>l.kind===k).map(l=><Link key={l.name} href={l.url}>{l.name}</Link>)}</div>
- </div>)}
+ <div className="offers">
+  <b><Buildings/>{multi?'Stays along the route':'Hotels'}</b>
+  {!multi&&<Stays d={{...d,quotes:hotels}} q={q}/>}
+  {hotels.map(offer=><div key={offer.id}>
+   <Link href={offer.url}>{offer.provider} · {money(offer.total,q)} {offer.subtotal?'subtotal':''}</Link>
+   <small>{offer.title} · {new Date(offer.checkedAt).toLocaleString()} · {offer.note}</small>
+  </div>)}
+  {multi?d.route.bases.map(base=><div key={base.start}>
+    <b>{base.name}</b><small>{range(base)} · {nights(base)} {nights(base)===1?'night':'nights'}</small>
+    <div className="chips">{matches.filter(l=>l.city===base.name&&l.start===base.start).map(l=><Link key={l.name} href={l.url}>{l.name}</Link>)}</div>
+   </div>):<div className="chips">{matches.map(l=><Link key={l.name} href={l.url}>{l.name}</Link>)}</div>}
+ </div>
  {!!d.sourcesStatus?.length&&<details className="disclose"><summary>Price search coverage</summary>{d.sourcesStatus.map((v,i)=><p key={i}>{v.name} {v.kind} · {v.status}<small>{v.note}</small></p>)}</details>}
  </>
 }
@@ -150,6 +158,7 @@ function Itinerary({q,d,run,locked}){
  const hasPlan=!!d.days?.length
  return <div className="schedule">
   <div className="between"><h3>{hasPlan&&d.planKind==='outline'?'Suggested outline':'Your itinerary'}</h3><small>{nights(d)+1} days · {nights(d)} nights</small></div>
+  <RouteDetails {...{d,q}}/>
   {d.planNote&&<p>{d.planNote}</p>}
   {d.days?.map(day=>{
    const from=nights({start:d.start,end:day.date})+1,until=nights({start:d.start,end:day.end})+1
@@ -158,7 +167,7 @@ function Itinerary({q,d,run,locked}){
       <small>{dateLabel(day.date)}{day.date!==day.end?' – '+dateLabel(day.end):''}</small></div>
     <h4>{day.title}</h4>
     {day.activities.map((s,i)=><p key={i}>{s}</p>)}
-    <div className="chips">{!!day.places.length&&day.date!==d.start&&<Fly d={d} walk places={day.places}/>}{day.places.map((p,i)=><Link key={i} href={'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent([p,d.name,d.country].join(', '))}><MapPin/>{p}</Link>)}</div>
+    <div className="chips">{!!day.places.length&&day.date!==d.start&&(!day.base||day.base===d.name)&&<Fly d={d} walk places={day.places}/>}{day.places.map((p,i)=><Link key={i} href={'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent([p,day.base||d.name,d.country].join(', '))}><MapPin/>{p}</Link>)}</div>
     <Sources items={day.sources}/>
    </article>
   })}
@@ -166,8 +175,8 @@ function Itinerary({q,d,run,locked}){
   <button className={hasPlan?'secondary':'primary'} disabled={locked} onClick={()=>run('itinerary')}><OpenAiLogo/>{hasPlan?'Rebuild itinerary':'Create itinerary'}<ArrowRight/></button>
  </div>
 }
-export function Details({q,d,onConnect,back,keep,isKept,update,open,refresh,online,run,options,switchTo,broader,canPlan,hasList,status={},stop,auto,setAuto,busy}){
- const [tab,set]=useState('Costs')
+export function Details({q,d,onConnect,back,keep,isKept,update,open,refresh,online,run,options,switchTo,broader,canPlan,hasList,status={},stop,auto,setAuto,busy,initialTab='Costs',onTab,fromSaved=false}){
+ const [tab,set]=useState(initialTab)
  const tabs=useRef(null)
  const c=costs(d,q)
  const locked=!!(status.research||status.scheduled||busy)
@@ -175,15 +184,20 @@ export function Details({q,d,onConnect,back,keep,isKept,update,open,refresh,onli
  const researched=d.researchedAt||d.why||hasPlan
  const changeTab=name=>{
   set(name)
+  onTab?.(name)
   const node=tabs.current, panel=node?.closest('.panel')
   if(node&&node.getBoundingClientRect().top<=(window.innerWidth>820?panel?.getBoundingClientRect().top||0:0)+12)node.scrollIntoView?.({block:'start'})
+ }
+ const hints={
+  Itinerary:hasPlan?(d.planKind==='outline'?'Outline ready':'Itinerary ready'):'Plan your days',
+  Entry:q.passport&&q.residence?(d.visaUrl&&d.entryStatus!=='check'?'Entry guidance':'Check entry'):'Add passport'
  }
  const research=(status.research||busy)?null:<div className="researchAction">
   <button className={researched?'secondary':'primary'} onClick={()=>run('prices')}><OpenAiLogo/>{canPlan?(researched?'Research prices & update trip':'Research prices, entry & itinerary'):'Sign in to research trip'}<ArrowRight/></button>
   {!researched&&<small>One ChatGPT request for costs, local advice and a plan for your dates.</small>}
  </div>
  return <section className="stack fade detailsPage">
- <div className="between readerTools"><button className="textLink" onClick={back}><ArrowLeft/>{hasList?'Shortlist':'Edit search'}</button>
+ <div className="between readerTools"><button className="textLink" onClick={back}><ArrowLeft/>{fromSaved?'Saved trips':hasList?'Shortlist':'Edit search'}</button>
   <div className="inline"><button className="textLink" onClick={()=>open('profile')}>Edit preferences</button>
    <button title="Copy trip" aria-label="Copy trip" onClick={()=>open('copy')}><CopySimple/></button>
    <button title="Save trip" aria-label="Save trip" onClick={()=>keep(d)}><BookmarkSimple weight={isKept(d)?'fill':'regular'}/></button></div></div>
@@ -193,18 +207,15 @@ export function Details({q,d,onConnect,back,keep,isKept,update,open,refresh,onli
  {options?.length>1&&<select className="chooseCity" aria-label="Gateway city" value={d.id} onChange={e=>switchTo(options.find(v=>v.id===e.target.value))}>{options.map(p=><option value={p.id} key={p.id}>{p.name} · {p.id}</option>)}</select>}
  {q.timing&&d.atlas&&<small>Using the middle of your departure window. Compare cities to check other dates.</small>}
  {d.via&&<p>Gateway in {d.country}. Prices and entry checks cover {d.name} only. Research the final destination for cross-border travel.</p>}
- {researched&&<div className="summaryLinks">
-  <button onClick={()=>changeTab('Itinerary')}><CalendarBlank/><span>{hasPlan?d.planKind==='outline'?'Outline ready':'Itinerary ready':'Plan your days'}</span><CaretRight/></button>
-  <button onClick={()=>changeTab('Entry')}><Passport/><span>{q.passport&&q.residence?(d.visaUrl&&d.entryStatus!=='check'?'Entry guidance':'Check entry'):'Add passport'}</span><CaretRight/></button>
- </div>}
  <div className="tabs" role="group" aria-label="Trip sections" ref={tabs}>
-  {['Costs','Travel guide','Itinerary','Entry'].map(k=><button aria-pressed={k===tab} key={k} onClick={()=>changeTab(k)}>{k}</button>)}
+  {['Costs','Travel guide','Itinerary','Entry'].map(k=><button aria-pressed={k===tab} title={hints[k]} aria-label={hints[k]?k+' · '+hints[k]:k} key={k} onClick={()=>changeTab(k)}>{k}</button>)}
  </div>
  <div className="tabBody" key={tab}>
  {tab==='Costs'&&<>
  {!c.count&&!researched&&research}
+ <FlightBoard {...{q,d,open,refresh,online,onConnect,status,update,Link}}/>
  <Budget {...{q,d,update,showEntry:()=>changeTab('Entry')}}/>
- <Offers {...{q,d,open,refresh,online,onConnect}}/>
+ <StaysAndSources {...{q,d}}/>
  {!!c.count&&d.note&&<small>{d.note}</small>}
  {(!!c.count||researched)&&research}
  </>}
@@ -224,8 +235,9 @@ export function Details({q,d,onConnect,back,keep,isKept,update,open,refresh,onli
 export function Compare({items,q,select}){
  const rows=items.map(d=>({d,c:costs(d,q)}))
  const priced=rows.some(({c})=>c.count)
+ const labels=new Map(rows.flatMap(({c})=>c.rows.map(r=>[r.key,r.title])))
  return <div className="tableWrap"><table><thead><tr><th>{q.origin} · {q.adults} adult{q.adults===1?'':'s'}</th>{rows.map(({d})=><th key={keyFor(d,q)}><div className="compPhoto"><Cover d={d}/></div><CountryName d={d}/><button onClick={()=>select(d)}>{d.name} <ArrowUpRight/></button><small>{range(d)}</small></th>)}</tr></thead><tbody>
- {priced?<>{Object.entries(fields).map(([key,label])=><tr key={key}><th>{label}</th>{rows.map(({c,d})=>{let r=c.rows.find(v=>v.key===key);return <td key={keyFor(d,q)}>{r.total==null?'—':(r.estimate?'≈ ':'')+money(r.total,q)+(r.manual?' *':'')}</td>})}</tr>)}
+ {priced?<>{[...labels].map(([key,label])=><tr key={key}><th>{label}</th>{rows.map(({c,d})=>{let r=c.rows.find(v=>v.key===key);return <td key={keyFor(d,q)}>{r?.total==null?'—':(r.estimate?'≈ ':'')+money(r.total,q)+(r.manual?' *':'')}</td>})}</tr>)}
  <tr className="totals"><th>Group costs</th>{rows.map(({c,d})=><td key={keyFor(d,q)}>{c.amount}<small>{c.caption}</small>{c.complete&&q.budget>0&&<small>{money(Math.abs(c.total-q.budget),q)} {c.total>q.budget?'over':'under'} budget</small>}</td>)}</tr>
  </>:<tr><th>Group costs</th><td colSpan={rows.length}>No prices verified. Select a destination above to research costs or check flights and hotels.</td></tr>}
  {Object.entries({routeReason:'From '+q.origin,why:'Why go',tradeoff:'Trade-off',weather:'Weather',visa:'Entry',transfers:'Transport'}).map(([k,z])=><tr key={k}><th>{z}</th>{rows.map(({d})=><td key={keyFor(d,q)}>{d[k]||'—'}</td>)}</tr>)}
