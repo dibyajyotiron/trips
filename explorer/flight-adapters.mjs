@@ -29,39 +29,86 @@ function direction({from, to, depart, arrive, minutes, stops, airlines, numbers}
     airlines: names(airlines), flightNumbers: names(numbers)}
 }
 
-export function matchesRoute(trip, legs) {
-  return legs.length === 2 && legs.every((l,i) => l && l.from === (i ? trip.destination : trip.origin) &&
-    l.to === (i ? trip.origin : trip.destination) && l.departure.slice(0,10) === (i ? trip.end : trip.start))
+export function flightRoute(trip) {
+  const first = {from:trip.origin, to:trip.destination, date:trip.start}
+  return trip.tripType === 'oneway' ? [first] :
+    [first,{from:trip.secondOrigin || trip.destination, to:trip.secondDestination || trip.origin, date:trip.end}]
 }
 
-function flight(legs, total, note, {seller, url, booking, partial, perAdult} = {}) {
+export function matchesRoute(trip, legs) {
+  const expected = flightRoute(trip)
+  return legs.length === expected.length && legs.every((l,i) => l && l.from === expected[i].from &&
+    l.to === expected[i].to && l.departure.slice(0,10) === expected[i].date)
+}
+
+const journey = trip => trip.tripType === 'oneway' ? 'One way' : trip.tripType === 'multi' ? 'Multi-city' : 'Round trip'
+function flight(trip, legs, total, note, {seller, url, booking, partial, perAdult} = {}) {
   const airlines = names(legs.flatMap(l => l.airlines))
   seller = clean(seller)
   return {title: (airlines[0] || seller || 'Economy') + ' · ' + legs[0].from + ' – ' + legs[0].to,
     total, note, url, airlines, legs, ...(seller && {seller}), ...(fare(perAdult) && {perAdult}),
     linkType: booking && url ? 'booking' : 'search',
-    partial: !!partial || legs.length !== 2 || legs.some(l => !l.arrival || !l.airlines.length || l.stops == null)}
+    partial: !!partial || !matchesRoute(trip,legs) || legs.some(l => !l.arrival || !l.airlines.length || l.stops == null)}
 }
 
-// The first Google Flights response is a round-trip search with only an
-// outbound schedule. The price belongs to the search, never multiply it by
-// passenger count or attach a guessed return leg or carrier.
-export function googleFlights(data, trip, web) {
-  const rows = [...list(data.best_flights), ...list(data.other_flights)]
-  return rows.flatMap(item => {
-    const parts = list(item?.flights)
-    if (!parts.length || !item.departure_token || !fare(item.price) ||
-        (item.type && !/^round trip$/i.test(item.type)) || (item.currency && item.currency !== trip.currency) ||
-        (item.price_per_person != null && trip.adults > 1 && item.price_per_person === item.price)) return []
-    const first = parts[0]?.departure_airport, last = parts.at(-1)?.arrival_airport
-    if (first?.id !== trip.origin || last?.id !== trip.destination) return []
-    const leg = direction({from:first.id, to:last.id, depart:first.time, arrive:last.time,
-      minutes:item.total_duration, stops:parts.length-1, airlines:parts.map(x=>x?.airline),
-      numbers:parts.map(x=>x?.flight_number)})
-    if (!leg || leg.departure.slice(0,10) !== trip.start) return []
-    return [flight([leg], item.price,
-      'Round-trip search. Only the outbound schedule is shown. Choose a return to confirm the total.',
-      {url:web, perAdult:item.price_per_person})]
+function googleLeg(item, trip, back) {
+  const parts = list(item?.flights)
+  const first = parts[0]?.departure_airport, last = parts.at(-1)?.arrival_airport
+  const requested = flightRoute(trip)[back ? 1 : 0]
+  if (!requested || first?.id !== requested.from || last?.id !== requested.to ||
+      (item.type && String(item.type).toLowerCase().replaceAll('-',' ') !== journey(trip).toLowerCase().replaceAll('-',' ')) ||
+      parts.some(s => !s || (s.travel_class && !/^economy$/i.test(s.travel_class)))) return
+  const leg = direction({from:first.id, to:last.id, depart:first.time, arrive:last.time,
+    minutes:item.total_duration, stops:parts.length-1, airlines:parts.map(x=>x?.airline),
+    numbers:parts.map(x=>x?.flight_number)})
+  if (leg && leg.departure.slice(0,10) === requested.date) return leg
+}
+
+const googlePrice = (item, trip) => fare(item?.price) && (!item.currency || item.currency === trip.currency) &&
+  !(trip.adults > 1 && item.price_per_person != null && item.price_per_person >= item.price)
+
+// Only the server keeps selection tokens. Never spread a choice onto a quote.
+export function googleChoices(data, trip, back = false) {
+  return [...list(data.best_flights), ...list(data.other_flights)].flatMap(item => {
+    const token = back || trip.tripType === 'oneway' ? item?.booking_token : item?.departure_token
+    if (typeof token !== 'string' || !token.trim() || token.length > 8192 || !googlePrice(item,trip)) return []
+    const leg = googleLeg(item,trip,back)
+    return leg ? [{leg, token, total:item.price, perAdult:item.price_per_person}] : []
+  }).sort((a,b) => a.total-b.total)
+}
+
+export function googleFlights(choices, trip, web) {
+  const note = trip.tripType === 'oneway' ? 'One-way search. Confirm luggage and final fees on Google Flights.' :
+    journey(trip) + ' search. Only the first leg is shown. Choose the next flight to confirm the total.'
+  return choices.map(({leg,total,perAdult}) => flight(trip,[leg], total, note,
+    {url:web, perAdult}))
+}
+
+// A scan can match the two legs using the echoed departure token without
+// looking up sellers. The second response carries the complete ticket price.
+export function googlePair(trip, out, back) {
+  return flight(trip,[out.leg,back.leg], back.total,
+    journey(trip) + ' search. Recheck the selected flights and seller on Google Flights.',
+    {perAdult:back.perAdult})
+}
+
+// The booking token overrides route filters. Require the selected itinerary
+// in the final response, and never stitch separate tickets or post booking data.
+export function googleSellers(data, trip, out, back) {
+  const selected = list(data.selected_flights)
+  if (selected.length !== flightRoute(trip).length) return []
+  const legs = selected.map((item,i) => googleLeg(item,trip,i===1))
+  if (!matchesRoute(trip,legs) || !legs.every((leg,i) => {
+    const requested = i ? back.leg : out.leg
+    return leg.departure === requested.departure && leg.arrival === requested.arrival &&
+      leg.stops === requested.stops && leg.flightNumbers.length &&
+      leg.flightNumbers.join('|') === requested.flightNumbers.join('|')
+  })) return []
+  return list(data.booking_options).flatMap(option => {
+    const item = option?.together
+    if (option?.separate_tickets || !googlePrice(item,trip) || !clean(item.book_with)) return []
+    return [flight(trip,legs, item.price, journey(trip) + ', one booking. Recheck this seller and total on Google Flights.',
+      {seller:item.book_with, perAdult:item.price_per_person})]
   })
 }
 
@@ -95,8 +142,8 @@ export function skyFlights(results, trip, complete, link) {
       const sellerId = items[0]?.agentId || option.agentIds?.[0]
       const seller = results.agents?.[sellerId]?.name
       const url = link(items[0]?.deepLink)
-      return [flight(legs, Number(p.amount) / units.get(p.unit),
-        'Round trip, one booking. Check baggage and transfer conditions.',
+      return [flight(trip, legs, Number(p.amount) / units.get(p.unit),
+        journey(trip) + ', one booking. Check baggage and transfer conditions.',
         {seller, url, booking:true, partial:!complete || /PENDING|INCOMPLETE/.test(p.updateStatus || '')})]
     })
   })
@@ -119,25 +166,26 @@ export function wegoLegs(legs, dictionary = []) {
 // Wego's total is for the party. Only attach a seller and its handoff
 // to a price from that very fare. Never present the first OTA as the
 // seller of a cheaper, unrelated search card.
+export const wegoPrice = (p,trip) => fare(p?.total) && (!p.currencyCode || p.currencyCode === trip.currency) &&
+  (!p.currency || p.currency === trip.currency) && (!p.scope || /^(?:whole[_ -]?)?party(?:[_ -]?total)?$/i.test(p.scope))
+
 export function wegoFlights(trip, card, detail, dictionary, settled, web, bookingLink) {
-  const valid = p => fare(p?.total) && (!p.currencyCode || p.currencyCode === trip.currency) &&
-    (!p.currency || p.currency === trip.currency) && (!p.scope || /^(?:whole[_ -]?)?party(?:[_ -]?total)?$/i.test(p.scope))
-  if (!valid(card.price)) return []
+  if (!wegoPrice(card.price,trip)) return []
   let legs = wegoLegs(card.legs, dictionary), fares = []
   if (detail) {
     if (detail.tripId !== card.tripId || (detail.metadata?.currencyCode && detail.metadata.currencyCode !== trip.currency) ||
         (detail.currencyCode && detail.currencyCode !== trip.currency)) return []
-    legs = wegoLegs([detail.outbound, detail.return],dictionary)
-    fares = list(detail.fares).filter(f => valid(f?.price))
+    legs = wegoLegs(detail.return ? [detail.outbound, detail.return] : [detail.outbound],dictionary)
+    fares = list(detail.fares).filter(f => wegoPrice(f?.price,trip))
   }
   if (!matchesRoute(trip, legs)) return []
   // A summary card has no seller. Preserve it as a preview only when there
   // are no valid detailed prices for this flight.
-  const note = 'Round trip for the group. Check any payment fees, bags and self-transfers.'
-  if (!fares.length) return [flight(legs, card.price.total, note, {url:web, partial:true})]
+  const note = journey(trip) + ' for the group. Check any payment fees, bags and self-transfers.'
+  if (!fares.length) return [flight(trip, legs, card.price.total, note, {url:web, partial:true})]
   return fares.map(row => {
     const booking = bookingLink(row.handoffUrl)
-    return flight(legs, row.price.total, note, {url:booking || web, booking,
+    return flight(trip, legs, row.price.total, note, {url:booking || web, booking,
       seller:clean(row.providerName) || row.providerCode, partial:!settled})
   })
 }

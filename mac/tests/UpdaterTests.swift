@@ -27,6 +27,21 @@ struct UpdaterTests {
                     "SUAllowsKeyRotationBeforeExtraction"] {
             precondition(values[key] as? Bool == false, "\(key) must be disabled")
         }
-        print("Verified Sparkle loading, pinned release key, consent and signed-feed requirements.")
+        let version = "3.1.2"
+        let archive = "https://github.com/dibyajyotiron/trips/releases/download/v\(version)/Trips-\(version).zip"
+        func accepts(_ stage: SPUUserUpdateStage = .notDownloaded, clicked: Bool = true,
+                     signature: SPUAppcastSigningValidationStatus = .succeeded, major: Bool = false,
+                     info: Bool = false, address: String? = nil) -> Bool {
+            DownloadPolicy.accepts(userInitiated: clicked, stage: stage, signature: signature, major: major,
+                                   informational: info, version: version, url: URL(string: address ?? archive))
+        }
+        precondition(accepts())
+        precondition(!accepts(.installing) && !accepts(.downloaded), "A download click cannot consent to relaunch")
+        precondition(!accepts(clicked: false) && !accepts(major: true) && !accepts(info: true))
+        precondition(!accepts(signature: .failed) && !accepts(signature: .skipped))
+        precondition(!accepts(address: archive.replacingOccurrences(of: "github.com", with: "github.com.example.com")))
+        precondition(!accepts(address: archive.replacingOccurrences(of: "3.1.2", with: "3.1.1")))
+        precondition(!accepts(address: archive + "?download=other"))
+        print("Verified Sparkle loading, pinned signatures, download scope and restart consent.")
     }
 }

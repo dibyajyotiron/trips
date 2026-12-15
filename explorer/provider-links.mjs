@@ -1,3 +1,5 @@
+import { marketFor, skyHost, skyMarket, wegoHost } from './markets.mjs'
+
 // These open supplier searches. A regional redirect may ask the traveller to
 // confirm dates and passenger counts. Only supplier responses establish a fare.
 function link(id, name, kind, base, query) {
@@ -6,36 +8,51 @@ function link(id, name, kind, base, query) {
 const validDate = date => typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) &&
   Number.isFinite(Date.parse(date)) && new Date(date).toISOString().slice(0, 10) === date
 
+const airport = code => typeof code === 'string' && /^[a-z]{3}$/i.test(code) ? code.toUpperCase() : ''
 export function providerLinks({ origin, destination, returnAirport = destination, city, country, start, end,
-  adults = 1, rooms = Math.ceil(adults / 2), currency = 'INR', multiStop = false }) {
-  if (![origin, destination, returnAirport].every(code => typeof code === 'string' && /^[a-z]{3}$/i.test(code))) return []
-  const [from, to, back] = [origin, destination, returnAirport].map(code => code.toUpperCase())
-  const place = [city, country].filter(Boolean).join(', ')
-  if (from === to || from === back || !place || !/^[A-Z]{3}$/.test(currency) ||
+  adults = 1, rooms = Math.ceil(adults / 2), currency = 'INR', market, multiStop = false,
+  tripType = 'return', secondOrigin, secondDestination }) {
+  if (!['oneway', 'return', 'multi'].includes(tripType)) return []
+  const oneWay = tripType === 'oneway'
+  const multi = tripType === 'multi'
+  const from = airport(origin), to = airport(destination)
+  const back = airport(multi ? secondOrigin : returnAirport)
+  const last = multi ? airport(secondDestination) : from
+  if (!from || !to || from === to || !validDate(start) ||
       !Number.isInteger(adults) || adults < 1 || adults > 9 ||
-      !Number.isInteger(rooms) || rooms < 1 || rooms > adults ||
-      ![start, end].every(validDate) || !(end > start)) return []
-  const nights = (Date.parse(end) - Date.parse(start)) / 86400000
-  const day = date => date.replaceAll('-', '').slice(2)
-  const split = back !== to
-  const party = ' for ' + adults + (adults === 1 ? ' adult' : ' adults') + ' economy'
+      typeof currency !== 'string' || !/^[A-Z]{3}$/.test(currency)) return []
+  if (!oneWay && (!back || !last || back === last || !validDate(end) ||
+      end < start || (!multi && start === end))) return []
+  const region = marketFor({ origin: from, market })
+  const split = multi || (!oneWay && back !== to)
+  const route = from + ' to ' + to
+  const query = oneWay ? 'One-way flights from ' + route + ' on ' + start
+    : split ? 'Multi-city flights from ' + route + ' on ' + start + ' and from ' + back + ' to ' + last + ' on ' + end
+    : 'Round trip flights from ' + route + ' departing ' + start + ' returning ' + end
   const google = link('google', 'Google Flights', 'flight', 'https://www.google.com/travel/flights', {
-    q: (split ? 'Multi-city flights from ' + from + ' to ' + to + ' on ' + start + ' and from ' + back + ' to ' + from + ' on ' + end
-      : 'Round trip flights from ' + from + ' to ' + to + ' departing ' + start + ' returning ' + end) + party,
-    curr: currency
+    q: query + ' for ' + adults + (adults === 1 ? ' adult' : ' adults') + ' economy',
+    gl: region, hl: 'en', curr: currency
   })
-  const sky = (a, b, date, inbound) => link('skyscanner', 'Skyscanner' + (inbound ? '' : ' · ' + a + ' → ' + b),
-    'flight', 'https://www.skyscanner.net/transport/flights/' +
+  const day = date => date.replaceAll('-', '').slice(2)
+  const sky = (a, b, date, inbound) => link('skyscanner', 'Skyscanner' + (split ? ' · ' + a + ' → ' + b : ''),
+    'flight', 'https://' + skyHost(region) + '/transport/flights/' +
     [a.toLowerCase(), b.toLowerCase(), day(date), ...(inbound ? [day(inbound)] : [])].join('/') + '/', {
-      adults, adultsv2: adults, cabinclass: 'economy', rtn: inbound ? 1 : 0, currency
+      adults, adultsv2: adults, cabinclass: 'economy', rtn: inbound ? 1 : 0, currency,
+      market: skyMarket(region), locale: 'en-GB', sortby: 'cheapest'
     })
-  // Wego's /flights/{city}/{city}/cheapest-... pages are editorial pages.
-  // Substituting airport codes such as TFS can return a 404. Prefer the API's
-  // durable searchUrl when connected and otherwise open the actual search form.
-  const wego = link('wego', split ? 'Wego · Multi-city' : 'Wego', 'flight', 'https://www.wego.com/flights',
-    split ? undefined : { from, to, fromDate: start, toDate: end, cabin: 'economy', adults, currency })
-  const flights = [google, ...(split ? [sky(from, to, start), sky(back, from, end)] : [sky(from, to, start, end)]), wego]
-  if (multiStop) return flights
+  // Only the Wego API issues a durable dated handoff. Open its local form
+  // otherwise, never an editorial /cheapest-flights-... page. A multi-city
+  // journey cannot be represented as a return to the first airport.
+  const wego = link('wego', split ? 'Wego · Multi-city' : 'Wego', 'flight', 'https://' + wegoHost(region) + '/flights', {
+    siteCode: region, locale: 'en', currency, cabin: 'economy', adults,
+    ...(!split && { from, to, fromDate: start, ...(!oneWay && { toDate: end }) })
+  })
+  const flights = [google, sky(from, to, start, !split && !oneWay ? end : undefined),
+    ...(split ? [sky(back, last, end)] : []), wego]
+  const place = [city, country].filter(Boolean).join(', ')
+  if (oneWay || multi || multiStop || !place) return flights
+  if (!Number.isInteger(rooms) || rooms < 1 || rooms > adults) return []
+  const nights = (Date.parse(end) - Date.parse(start)) / 86400000
   return [
     ...flights,
     link('google', 'Google Hotels', 'hotel', 'https://www.google.com/travel/search', {

@@ -3,7 +3,7 @@ import test from 'node:test'
 import {fileURLToPath} from 'node:url'
 import {build} from 'esbuild'
 import {JSDOM} from 'jsdom'
-import {defaults} from './planner.mjs'
+import {defaults,marketPatch} from './planner.mjs'
 
 // Render just the three components in memory. No server, browser or account is needed.
 const {outputFiles} = await build({
@@ -85,6 +85,29 @@ test('profile edits preserve custom and asynchronously restored search preferenc
   render('Profile',{q:restored,commit})
   click('.primary')
   assert.deepEqual({...result},{...restored,passport:'Spain'})
+})
+
+test('booking market follows departure, supports a manual country, and can switch back to Auto',t=>{
+  const {render,el,click}=mount(t)
+  const q={...defaults(),origin:'DXB',originName:'Dubai',...marketPatch('DXB'),passport:'India',residence:'France'}
+  let result
+  render('Profile',{q,commit:data=>{result=data}})
+  const select=el('select[aria-label="Booking market"]')
+  assert.equal(select.value,'')
+  assert.equal(select.options[0].textContent,'Auto · AE')
+  assert.match(el('.marketHelp').textContent,/United Arab Emirates/)
+  assert.ok(select.options.length>200)
+  const choose=code=>{
+    select.value=code
+    const w=select.ownerDocument.defaultView
+    w.flush(()=>select.dispatchEvent(new w.Event('change',{bubbles:true})))
+    click('.primary')
+  }
+  choose('JP')
+  assert.deepEqual({...result},{...q,market:'JP',marketOverride:'JP'})
+  click('.marketHelp button')
+  click('.primary')
+  assert.deepEqual({...result},q)
 })
 
 test('offline browse is independent of the sign-in and research action',t=>{

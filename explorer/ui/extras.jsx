@@ -175,7 +175,7 @@ function Itinerary({q,d,run,locked}){
   <button className={hasPlan?'secondary':'primary'} disabled={locked} onClick={()=>run('itinerary')}><OpenAiLogo/>{hasPlan?'Rebuild itinerary':'Create itinerary'}<ArrowRight/></button>
  </div>
 }
-export function Details({q,d,onConnect,back,keep,isKept,update,open,refresh,online,run,options,switchTo,broader,canPlan,hasList,status={},stop,auto,setAuto,busy,initialTab='Costs',onTab,fromSaved=false}){
+export function Details({q,d,exploreFlights,onConnect,back,keep,isKept,update,open,refresh,online,run,options,switchTo,broader,canPlan,hasList,status={},stop,auto,setAuto,busy,initialTab='Costs',onTab,fromSaved=false}){
  const [tab,set]=useState(initialTab)
  const tabs=useRef(null)
  const c=costs(d,q)
@@ -213,7 +213,7 @@ export function Details({q,d,onConnect,back,keep,isKept,update,open,refresh,onli
  <div className="tabBody" key={tab}>
  {tab==='Costs'&&<>
  {!c.count&&!researched&&research}
- <FlightBoard {...{q,d,open,refresh,online,onConnect,status,update,Link}}/>
+ <FlightBoard {...{q,d,exploreFlights,open,refresh,online,onConnect,status,update,Link}}/>
  <Budget {...{q,d,update,showEntry:()=>changeTab('Entry')}}/>
  <StaysAndSources {...{q,d}}/>
  {!!c.count&&d.note&&<small>{d.note}</small>}

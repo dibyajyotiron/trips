@@ -2,6 +2,7 @@
 // validator. Never forward profile details, cookies, citations or model text.
 import { validatePriceTrip } from './providers.mjs'
 import { providerLinks } from './provider-links.mjs'
+import { originMarket } from './markets.mjs'
 
 const validDay = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
   Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value
@@ -16,7 +17,7 @@ function supplierInput(body, target, selected, route) {
       Math.abs(Date.parse(start) - Date.parse(body.start)) > flex * 86400000 ||
       Date.parse(end) - Date.parse(body.end) !== Date.parse(start) - Date.parse(body.start)) return
   return validatePriceTrip({
-    origin, market: body.market || 'IN', originCity: originName || undefined, destination: target.id, city: target.name, country: target.country,
+    origin, market: body.market ?? originMarket(origin), originCity: originName || undefined, destination: target.id, city: target.name, country: target.country,
     lat: target.lat, lng: target.lng, start, end, adults, rooms: Math.ceil(adults / 2), currency,
     ...(route?.returnAirport && { returnAirport: route.returnAirport }),
     ...(route?.bases?.length > 1 && { multiStop: true })
@@ -30,6 +31,7 @@ function matching(q, trip) {
     Number.isFinite(q.total) && q.total > 0 && q.currency === trip.currency &&
     q.start === trip.start && q.end === trip.end && q.adults === trip.adults &&
     (q.origin === undefined || q.origin === trip.origin) &&
+    (q.market === undefined || q.market === trip.market) &&
     (q.destination === undefined || q.destination === trip.destination)
 }
 

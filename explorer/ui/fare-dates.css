@@ -1,0 +1,35 @@
+.flightDates{container:fareDates / inline-size;min-width:0}
+.flightDateFields,.flightDate{display:grid;grid-template-columns:minmax(0,1fr);align-items:start;gap:10px}
+.flightDate{gap:6px;min-width:0;font-variant-numeric:tabular-nums}
+.flightDateTitle,.flightDateBox,.flightDatePicker{display:flex;align-items:center;min-width:0}
+.flightDateTitle{justify-content:space-between;gap:6px}
+.flightDateTitle label{font-size:13px;color:var(--soft);font-weight:520}
+.flightDatePicker{position:relative;color:var(--gold)}
+.flightDatePicker select{
+ appearance:none;-webkit-appearance:none;min-height:32px;width:100%;padding:0 19px 0 6px;
+ font-size:13px;letter-spacing:-.01em;font-weight:540;border-radius:8px
+}
+.flightDatePicker>svg{position:absolute;right:2px;font-size:12px;pointer-events:none}
+.flightDateTitle .flightDatePicker select{text-align:right;text-align-last:right}
+.flightDateBox{
+ border:1px solid var(--line);background:#f6f9ff07;color:var(--ink);border-radius:12px;
+ min-height:44px;gap:3px
+}
+.flightDateBox:focus-within{border-color:#eed19b99}
+.flightDateBox>span,.flightDateBox button{font-size:12.5px;font-weight:510}
+.flightDateBox>span{color:var(--soft);margin-left:11px}
+.flightDateBox input[type=date],.flightDateBox select{
+ min-width:0;max-width:100%;width:100%;flex:1 1 0;padding:0 10px;
+ font-size:14px;min-height:42px;border-radius:11px;font-weight:520
+}
+.flightDateBox input[type=date]::-webkit-date-and-time-value{text-align:left;margin:0}
+.flightDateBox input[type=date]::-webkit-calendar-picker-indicator{cursor:pointer;margin-left:2px;padding:1px}
+.flightDateBox:has(button) input[type=date]{padding-right:1px}
+.flightDateBox button{min-height:40px;padding:0 10px 0 4px;color:var(--gold);flex:none;border-radius:9px}
+.flightDateBox button:hover,.flightDateTitle select:hover{color:#fff}
+.flightDateBox.flightDatePicker select{padding-right:28px}
+.flightDateBox.flightDatePicker>svg{right:12px;color:var(--soft);font-size:14px}
+.flightDate small{color:var(--soft);font-size:12.5px;line-height:1.45}
+@container fareDates (min-width:428px){
+ .flightDateFields:has(.flightDate + .flightDate){grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+}

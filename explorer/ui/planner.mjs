@@ -1,5 +1,6 @@
 import { storage } from './storage.mjs'
 import { providerLinks } from '../provider-links.mjs'
+import { marketFor, originMarket, validMarket } from '../markets.mjs'
 export const read=(where,k,def)=>{try{return JSON.parse(where.getItem('trips.v3.'+k))??def}catch{return def}}
 export const save=(where,k,value)=>{try{where.setItem('trips.v3.'+k,JSON.stringify(value));return true}catch{return false}}
 export const today=()=>{const n=new Date();return new Date(+n-n.getTimezoneOffset()*60000).toISOString().slice(0,10)}
@@ -8,7 +9,13 @@ export const nights=q=>(Date.parse(q.end)-Date.parse(q.start))/86400000
 export const dateLabel=d=>new Date(d+'T12:00:00').toLocaleDateString('en-GB',{day:'numeric',month:'short'})
 export const range=q=>dateLabel(q.start)+(q.start.slice(0,4)===q.end.slice(0,4)?'':' '+q.start.slice(0,4))+' – '+dateLabel(q.end)+' '+q.end.slice(0,4)
 export const fields={flight:'Return flights',hotel:'Hotel stay',transfer:'Airport transfers',transit:'Local transport',visa:'Visa fees',food:'Food'}
-export const defaults=()=>({origin:'CCU',originName:'Kolkata',adults:2,flex:3,start:shift(today(),35),end:shift(today(),42),currency:'AED',market:'IN',budget:'',
+// Keep the choice separate from the country actually sent to suppliers.
+// A manual choice can match the departure country and still be pinned.
+export function marketPatch(origin,marketOverride=''){
+ const pinned=validMarket(marketOverride)?marketOverride:''
+ return {market:pinned||originMarket(origin),marketOverride:pinned}
+}
+export const defaults=()=>({origin:'CCU',originName:'Kolkata',adults:2,flex:3,start:shift(today(),35),end:shift(today(),42),currency:'AED',...marketPatch('CCU'),budget:'',
   passport:'',residence:'',style:'Comfort',pace:'Balanced',weather:'Any',interests:[],avoid:'',
   notes:'',personalContext:'',usePersonalContext:false})
 // An earlier version included trip notes in saved preferences.
@@ -17,7 +24,11 @@ export function restoreProfile(a){
  const base=defaults(), prefs=read(storage,'prefs.'+id,{})
  delete prefs.notes
  const draft=storage.drafts.get(id)||{}
- return {...base,...prefs,...draft,personalContext:prefs.personalContext||'',usePersonalContext:prefs.usePersonalContext===true}
+ // Older preferences saved India even when nobody chose a market. Derive
+ // fresh requests from the departure airport. Bookmarked quotes retain
+ // their own original market and never pass through this migration.
+ const profile={...base,...prefs,...draft}
+ return {...profile,...marketPatch(profile.origin,profile.marketOverride),personalContext:prefs.personalContext||'',usePersonalContext:prefs.usePersonalContext===true}
 }
 export function validate(q){
  if(!/^[A-Z]{3}$/.test(q.origin))return 'Pick a departure airport.'
@@ -26,9 +37,9 @@ export function validate(q){
  if(!Number.isFinite(+q.budget)||+q.budget<0||+q.budget>1e9)return 'Enter a valid budget for the whole group.'
  if(/\p{N}/u.test(q.passport+q.residence))return 'Use country names only. Omit document numbers.'
 }
-export const keyFor=(d,q)=>[q.origin,d.id,d.start,d.end,q.adults,q.currency,q.market||'IN',d.name].join('|')
+export const keyFor=(d,q)=>[q.origin,d.id,d.start,d.end,q.adults,q.currency,marketFor(q),d.name].join('|')
 export const money=(v,q)=>new Intl.NumberFormat(q.currency==='INR'?'en-IN':'en-GB',{style:'currency',currency:q.currency,currencyDisplay:'narrowSymbol',maximumFractionDigits:2,minimumFractionDigits:0}).format(v)
-export const detail=(d,q)=>({origin:q.origin,market:q.market||'IN',originCity:q.originName||undefined,destination:d.id,city:d.name,country:d.country,start:d.start,end:d.end,adults:q.adults,rooms:Math.ceil(q.adults/2),currency:q.currency,lat:d.lat,lng:d.lng,
+export const detail=(d,q)=>({origin:q.origin,market:marketFor(q),originCity:q.originName||undefined,destination:d.id,city:d.name,country:d.country,start:d.start,end:d.end,adults:q.adults,rooms:Math.ceil(q.adults/2),currency:q.currency,lat:d.lat,lng:d.lng,
  ...(d.route?.bases?.length>1?{multiStop:true}:{}),
  ...(d.route?.returnAirport&&d.route.returnAirport!==d.id?{returnAirport:d.route.returnAirport}:{})})
 export function links(d,q){
@@ -47,7 +58,7 @@ export function links(d,q){
 function matches(v,d,q){
  if(!v||v.subtotal||v.partial||!Number.isFinite(v.total)||v.total<=0||
     v.currency!==q.currency||v.start!==d.start||v.end!==d.end||v.adults!==q.adults||
-    v.origin!==q.origin||v.destination!==d.id||(v.market&&v.market!==q.market))return false
+    v.origin!==q.origin||v.destination!==d.id||(v.market&&v.market!==marketFor(q)))return false
  if(v.expiresAt!=null){
   const until=typeof v.expiresAt==='number'?v.expiresAt:Date.parse(v.expiresAt)
   if(!Number.isFinite(until)||until<=Date.now())return false

@@ -1,0 +1,16 @@
+footer:has(.downloadTrips){justify-content:start;gap:14px}
+footer:has(.downloadTrips) .aboutTrips{margin-left:auto;white-space:nowrap}
+footer:has(.downloadTrips) .backgroundLabel{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-left:auto}
+footer button.downloadTrips{order:-1;flex:none;height:34px;min-width:34px;margin-left:-5px;color:#d1d8e2;border-radius:12px}
+footer button.downloadTrips:hover{background:#ffffff0e;color:var(--gold)}
+footer button.downloadTrips svg{font-size:23px}
+footer button.downloadTrips:disabled{cursor:default}
+footer .downloadTrips .updateSpinner{animation:tripsUpdateTurn 1s linear infinite;color:var(--gold)}
+footer .downloadTrips .updateCancel,footer .downloadTrips:hover .updateSpinner{display:none}
+footer .downloadTrips:hover .updateCancel{display:block}
+@keyframes tripsUpdateTurn{to{transform:rotate(360deg)}}
+@media(max-width:600px){
+ footer:has(.downloadTrips){gap:7px}
+ footer .downloadTrips span{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+}
+@media(prefers-reduced-motion:reduce){footer .downloadTrips .updateSpinner{animation:none}}

@@ -7,7 +7,9 @@ import {
   Binoculars, Sailboat, FishSimple, RoadHorizon, PersonSimpleSki, Confetti, BabyCarriage,
   WheelchairMotion, Compass, LockSimple
 } from '@phosphor-icons/react'
-import {findCountries, resolveCountry} from './countries.mjs'
+import {countries, findCountries, resolveCountry} from './countries.mjs'
+import {originMarket} from '../markets.mjs'
+import {marketPatch} from './planner.mjs'
 import './profile.css'
 import {Personal} from './personal.jsx'
 
@@ -176,10 +178,19 @@ function Interests({values,onChange}) {
 const filters = [
   ['style','Stay',['Budget','Comfort','Premium','Luxury']],
   ['pace','Pace',['Slow','Balanced','Packed']],
-  ['weather','Weather',['Any','Warm','Mild','Cold']],
-  ['market','Booking market',['IN','AE']]
+  ['weather','Weather',['Any','Warm','Mild','Cold']]
 ]
-const markets = {IN:'India', AE:'United Arab Emirates'}
+const marketOptions = countries.map(c=><option key={c.code} value={c.code}>{c.name}</option>)
+
+export function MarketSelect({origin,marketOverride='',onChange,compact=false,...props}) {
+  const code=originMarket(origin)
+  const auto='Auto · '+(resolveCountry(code)?.name || code)
+  return <select aria-label="Booking market" title={resolveCountry(marketOverride)?.name || auto}
+    {...props} value={marketOverride} onChange={e=>onChange(e.target.value)}>
+    <option value="">{compact?'Auto · '+code:auto}</option>
+    {marketOptions}
+  </select>
+}
 
 function PrivacyNote() {
   return <div className="profilePrivacy">
@@ -194,6 +205,10 @@ export function Profile({q,commit,saved}) {
   const [submitted,setSubmitted] = useState(false)
   const patch = fields => setEdits(old => ({...old,...fields}))
   const v = {...q,...edits}
+  // Old bookmarks predate the Auto control. Keep the market those quotes used.
+  const autoMarket=originMarket(v.origin)
+  const override=v.marketOverride ?? (v.market===autoMarket?'':v.market)
+  const marketName=resolveCountry(override || autoMarket)?.name || override || autoMarket
   const passportCountry = resolveCountry(v.passport)
   const canSave = key => !v[key]?.trim() || !!resolveCountry(v[key])
   const save = e => {
@@ -206,7 +221,9 @@ export function Profile({q,commit,saved}) {
       input.scrollIntoView?.({block:'center'})
       return
     }
-    commit({...v,passport:passportCountry?.name || '',residence:resolveCountry(v.residence)?.name || ''})
+    // Resolve Auto at submit time in case the profile's airport arrived late.
+    const marketEdit=edits.marketOverride===undefined?{}:marketPatch(v.origin,edits.marketOverride)
+    commit({...v,...marketEdit,passport:passportCountry?.name || '',residence:resolveCountry(v.residence)?.name || ''})
   }
   const countryProps = key => ({
     field:key,value:v[key] || '',invalid:submitted && !canSave(key),onChange:x=>patch({[key]:x})
@@ -227,12 +244,23 @@ export function Profile({q,commit,saved}) {
             <span>
               <select value={v[key]} onChange={e=>patch({[key]:e.target.value})}>
                 {[...new Set([...options,v[key]])].filter(Boolean).map(x=>
-                  <option key={x} value={x}>{key==='market' ? markets[x] || x : x}</option>)}
+                  <option key={x} value={x}>{x}</option>)}
               </select>
               <CaretDown aria-hidden="true"/>
             </span>
           </label>)}
+          <label>Booking market
+            <span>
+              <MarketSelect compact origin={v.origin} marketOverride={override}
+                onChange={marketOverride=>patch({marketOverride})}/>
+              <CaretDown aria-hidden="true"/>
+            </span>
+          </label>
         </div>
+        <small className="marketHelp" aria-live="polite">{override
+          ? <>{marketName} stays selected when you change airports. <button className="textLink" type="button"
+              onClick={()=>patch({marketOverride:''})}>Use Auto</button></>
+          : <>Auto follows your departure airport ({v.origin} · {marketName}).</>}</small>
         <label>Places or experiences to avoid
           <input value={v.avoid || ''} onChange={e=>patch({avoid:e.target.value})}
             placeholder="Optional" maxLength={500}/>

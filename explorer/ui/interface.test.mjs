@@ -775,6 +775,116 @@ test('fare comparison shows supplier schedules, protects the party total and lim
  assert.equal(all('.fare-previews .fare').length,0)
 })
 
+// Defer the two flight endpoints independently, even after abort, so a late
+// supplier response can actually race a subsequent search in these tests.
+async function flightScreen(t,{provider=true,mobile=false}={}){
+ const prefs={passport:'Canada',residence:'Spain',usePersonalContext:true,personalContext:'Private profile'}
+ const ui=await render(t,{provider,mobile,vault:async({action})=>action==='load'?{['trips.v3.prefs.'+accountID]:JSON.stringify(prefs)}:true})
+ const {win,click,button,$,input}=ui
+ const original=win.fetch,calls=[]
+ win.fetch=async(url,init)=>{
+  if(!['/api/flights','/api/flights/research'].includes(url))return original(url,init)
+  return new Promise(resolve=>calls.push({url,method:init.method,body:JSON.parse(init.body),signal:init.signal,
+   finish:(quotes=[])=>resolve(Response.json({quotes,sources:[],links:[]}))}))
+ }
+ const airport=async(side,code)=>{
+  await click('[aria-label="'+side+' airport"]')
+  await input($('.searchBox input'),code)
+  assert.equal($('.listRow b').textContent,code)
+  await click('.listRow')
+ }
+ await input($('#wish'),'Planner only')
+ await click(button('Flights'))
+ assert.ok($('.flight-explorer'))
+ await airport('Arrival','CDG')
+ await input($('[aria-label="Flight currency"]'),'USD')
+ await input($('[aria-label="Flight travellers"]'),'3')
+ return {...ui,calls,airport}
+}
+
+function flightQuote(q,seller,total){
+ const legs=[{from:q.origin,to:q.destination,departure:q.start+'T08:20',arrival:q.start+'T18:30',minutes:610,stops:1},
+  {from:q.destination,to:q.origin,departure:q.end+'T10:30',arrival:q.end+'T19:30',minutes:540,stops:0}]
+ return {...q,legs,id:seller,kind:'flight',sourceType:'supplier',provider:'Wego',airlines:['Sample Air'],seller,
+  checkedAt:new Date().toISOString(),total,perAdult:total/q.adults,url:'https://www.wego.com/flights'}
+}
+
+test('Flights opens regional supplier searches on mobile without a provider or automatic research',async t=>{
+ const {$,all,airport,input,calls,requests}=await flightScreen(t,{provider:false,mobile:true})
+ const checkSites=(from,market,suffix)=>{
+  const urls=all('.flight-sites a').map(a=>new URL(a.href))
+  const site=host=>urls.find(u=>u.hostname==='www.'+host)
+  const google=site('google.com'),sky=site('skyscanner.'+suffix),wego=site('wego.'+suffix)
+  assert.ok(google&&sky&&wego,urls.map(u=>u.hostname).join(', '))
+  assert.equal(google.searchParams.get('gl'),market)
+  assert.match(google.searchParams.get('q'),new RegExp(from+' to CDG.*3 adults'))
+  assert.equal(google.searchParams.get('curr'),'USD')
+  assert.ok(sky.pathname.startsWith('/transport/flights/'+from.toLowerCase()+'/cdg/'))
+  assert.equal(sky.searchParams.get('market'),market)
+  assert.equal(wego.pathname,'/flights')
+  assert.equal(wego.searchParams.get('from'),from)
+  assert.equal(wego.searchParams.get('to'),'CDG')
+  for(const site of [sky,wego]){
+   assert.equal(site.searchParams.get('adults'),'3')
+   assert.equal(site.searchParams.get('currency'),'USD')
+  }
+ }
+ assert.equal($('[aria-label="Booking market"]').value,'')
+ checkSites('CCU','IN','co.in')
+ await airport('Departure','DXB')
+ checkSites('DXB','AE','ae')
+ await input($('[aria-label="Booking market"]'),'IN')
+ checkSites('DXB','IN','co.in')
+ assert.equal(calls.length,0)
+ assert.deepEqual(requests.map(([url])=>url).sort(),['/api/providers','/auth/status'])
+})
+
+test('Flights keeps a pending comparison across Saved, ranks party totals and shares only flight fields on opt-in',async t=>{
+ const {$,button,click,calls,requests}=await flightScreen(t)
+ await click(button('Compare fares'))
+ assert.equal(calls.length,1)
+ const compare=calls[0]
+ assert.equal(compare.url,'/api/flights')
+ assert.equal(compare.method,'POST')
+ const {start,end,scan,...route}=compare.body
+ assert.ok(start&&end>start)
+ assert.ok(scan===undefined||scan===false)
+ assert.deepEqual(route,{origin:'CCU',destination:'CDG',city:'Paris',country:'France',currency:'USD',adults:3,market:'IN',tripType:'return'})
+ await click(button('Saved'))
+ assert.match($('.panel').textContent,/Saved trips/)
+ assert.ok(!compare.signal?.aborted)
+ compare.finish([flightQuote(compare.body,'Second Agent',2490),flightQuote(compare.body,'Best Agent',1980)])
+ await click(button('Flights'))
+ await waitUntil(()=>$('.flight-board .fare'))
+ assert.match($('.flight-board .fare').textContent,/Best Agent/)
+ assert.match($('.flight-board .fare strong').textContent,/1,980/)
+ assert.match($('.flight-board .fare').textContent,/3 adults/)
+ assert.equal(calls.length,1)
+ await click(button('Research with ChatGPT'))
+ assert.equal(calls.length,2)
+ assert.equal(calls[1].method,'POST')
+ assert.equal(calls[1].url,'/api/flights/research')
+ assert.deepEqual(calls[1].body,compare.body)
+ calls[1].finish()
+ assert.deepEqual(requests.map(([url])=>url).sort(),['/api/providers','/auth/status'])
+})
+
+test('Flights ignores late supplier replies when the same route is compared in a different market',async t=>{
+ const {$,button,click,input,airport,calls}=await flightScreen(t)
+ await airport('Departure','DXB')
+ await click(button('Compare fares'))
+ assert.equal(calls[0].body.market,'AE')
+ await input($('[aria-label="Booking market"]'),'IN')
+ await click(button('Compare fares'))
+ assert.deepEqual(calls[1].body,{...calls[0].body,market:'IN'})
+ calls[1].finish([flightQuote(calls[1].body,'Current seller',2100)])
+ await waitUntil(()=>$('.flight-board .fare')?.textContent.includes('Current seller'))
+ calls[0].finish([flightQuote(calls[0].body,'Stale seller',900)])
+ await wait(40)
+ assert.match($('.flight-board').textContent,/Current seller/)
+ assert.doesNotMatch($('.flight-board').textContent,/Stale seller/)
+})
+
 test('a four-week flexible search defaults to regional stays and supports an explicit single base',async t=>{
  const {click,button,$,input,requests}=await render(t)
  assert.equal($('.stayStyle'),null)
@@ -823,4 +933,44 @@ test('Long stays lead with routes. Sorting by trip total keeps cheaper incomplet
  assert.equal($('[aria-label="Sort destinations"]').value,'total')
  await input($('[aria-label="Sort destinations"]'),'fit')
  assert.deepEqual(names(),['Paris','San Juan','Lisbon'])
+})
+
+test('a matrix follows the cheapest fare until a date is pinned, even across views',async t=>{
+ const {click,input,calls,button,$,all}=await flightScreen(t)
+ await input($('[aria-label="Departure flexibility"]'),'around')
+ await input($('[aria-label="Return flexibility"]'),'around')
+ assert.equal(all('.flight-grid td button').length,49)
+ await click(button('Scan 49 date options'))
+ assert.equal(calls.length,2)
+ assert.equal(calls[0].body.scan,true)
+ calls[0].finish([flightQuote(calls[0].body,'First',1900)])
+ calls[1].finish([flightQuote(calls[1].body,'Best',1200)])
+ await waitUntil(()=>$('.flight-low')?.textContent.includes('Best'))
+ const cell=()=>$('.flight-grid [aria-pressed=true]')
+ assert.equal(cell().textContent,'1,200Lowest')
+ await click($('.flight-grid td button'))
+ assert.equal(cell().textContent,'1,900')
+ await click(button('Saved'));await click(button('Flights'))
+ assert.equal(cell().textContent,'1,900')
+ await click($('.flight-low'))
+ assert.equal(cell().textContent,'1,200Lowest')
+ await click($('.scan-progress button'))
+ assert.ok(calls.slice(2).every(c=>c.signal.aborted))
+ await click(button('One way'))
+ assert.equal(all('.flight-grid td button').length,7)
+ assert.equal($('[aria-label="Return date"]'),null)
+ await click(button('Research with ChatGPT'))
+ const web=calls.at(-1)
+ assert.equal(web.body.trips.length,7)
+ assert.ok(web.body.trips.every(v=>v.tripType==='oneway'&&!v.end))
+ web.finish()
+})
+test('native updater is shown only with its isolated bridge and reflects progress',async t=>{
+ const {$,doc}=await render(t)
+ assert.equal($('.downloadTrips'),null)
+ for(const [phase,name] of [['idle','Check for updates and download'],['checking','Cancel update check'],['downloading','Cancel update download'],['unavailable','Update service unavailable']]){
+  doc.documentElement.dataset.tripsUpdate=phase
+  await waitUntil(()=>$('footer .downloadTrips')?.getAttribute('aria-label')===name)
+  assert.equal($('footer .downloadTrips').disabled,phase==='unavailable')
+ }
 })

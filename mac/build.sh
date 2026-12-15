@@ -26,7 +26,7 @@ swift=(xcrun --sdk macosx swiftc -parse-as-library -swift-version 6 -target arm6
 "$staging/city-checks"
 "${swift[@]}" mac/Privacy.swift mac/tests/PrivacyTests.swift -o "$staging/privacy-checks"
 "$staging/privacy-checks"
-"${swift[@]}" mac/tests/UpdaterTests.swift -F "$staging/sparkle" -framework Sparkle \
+"${swift[@]}" mac/Updater.swift mac/tests/UpdaterTests.swift -F "$staging/sparkle" -framework Sparkle \
     -Xlinker -rpath -Xlinker @executable_path/sparkle -o "$staging/updater-checks"
 codesign --force --sign - --timestamp=none --options runtime \
     --entitlements mac/AdHoc.entitlements "$staging/updater-checks"

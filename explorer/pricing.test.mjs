@@ -20,6 +20,20 @@ const quote = trip => ({
   origin: trip.origin, destination: trip.destination, url: 'https://www.wego.com/hotels/123'
 })
 
+test('supplier requests follow the departure market or an explicit choice and reject cross-market quotes',async()=>{
+  const calls=[]
+  const run=withPrices(async()=>({quotes:[]}),async trip=>{
+    calls.push(trip.market)
+    return {quotes:[{...quote(trip),market:trip.market},{...quote(trip),market:'IN',total:3000}],sources:status}
+  },connected)
+  const fromDubai={...request,mode:'prices',destination,origin:'DXB',originName:'Dubai'}
+  const automatic=await run({},fromDubai)
+  const manual=await run({}, {...fromDubai,market:'JP'})
+  assert.deepEqual(calls,['AE','JP'])
+  assert.deepEqual(automatic.quotes.map(q=>q.market),['AE'])
+  assert.deepEqual(manual.quotes.map(q=>q.market),['JP'])
+})
+
 test('only validated destinations are priced, two at once and eight at most, preserving rank and evidence', async () => {
   const discovered = ['BKK', 'DPS', 'DEL', 'HKT', 'DXB', 'LHR', 'HAN', 'SGN', 'CDG'].map(id => ({ ...destination, id }))
   const input = { mode: 'discover', destinations: discovered, sources: destination.sources }

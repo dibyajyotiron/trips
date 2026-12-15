@@ -1,14 +1,17 @@
 // Server only. Each call prices one validated destination and date pair.
 // No background lookups, arbitrary URLs or client keys.
 import { setTimeout as wait } from 'node:timers/promises'
-import { googleFlights, skyFlights, wegoFlights, wegoLegs, matchesRoute } from './flight-adapters.mjs'
+import { googleChoices, googleFlights, googlePair, googleSellers,
+  skyFlights, wegoFlights, wegoLegs, wegoPrice, flightRoute, matchesRoute } from './flight-adapters.mjs'
 import { providerLinks } from './provider-links.mjs'
+import { originMarket, validMarket, skyMarket, skyHost, wegoHost } from './markets.mjs'
 import { registerHotelPhoto } from './media.mjs'
 
 const currencies = new Set(Intl.supportedValuesOf('currency'))
 // One Wego results page. Increasing the card count does not increase the
 // number of polls, search creations, or paid itinerary-detail requests.
 const flightLimit = 50
+const explorerLimit = 150
 const code = x => typeof x === 'string' && /^[A-Z]{3}$/.test(x)
 const date = x => typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x) &&
   Number.isFinite(Date.parse(x)) && new Date(x).toISOString().slice(0, 10) === x
@@ -18,31 +21,45 @@ const locationName = x => label(x) && /\p{L}/u.test(x) &&
 const positive = x => typeof x === 'number' && Number.isFinite(x) && x > 0 && x <= Number.MAX_SAFE_INTEGER / 100
 const present = x => typeof x === 'string' && x.trim().length > 0
 
-export function validatePriceTrip(input) {
-  const { origin, destination, city, country, originCity, start, end, adults, rooms, currency, lat, lng, market = 'IN', returnAirport, multiStop } = input || {}
-  const nights = date(start) && date(end) && (Date.parse(end) - Date.parse(start)) / 86400000
+function validateTrip(input, flightOnly) {
+  const { origin, destination, city, country, originCity, start, end, adults, rooms, currency, lat, lng, market = originMarket(origin),
+    returnAirport, multiStop, tripType = 'return', secondOrigin, secondDestination, scan = false } = input || {}
+  const oneWay = tripType === 'oneway', multi = tripType === 'multi'
+  const nights = !oneWay && date(start) && date(end) ? (Date.parse(end) - Date.parse(start)) / 86400000 : 0
   // Allow same-day departures anywhere on Earth. Supplier local cut-offs still apply.
-  if ((returnAirport !== undefined && (!code(returnAirport) || returnAirport === origin)) ||
+  if ((!flightOnly && tripType !== 'return') || !['return','oneway','multi'].includes(tripType) ||
+      (multi ? !code(secondOrigin) || !code(secondDestination) || secondOrigin === secondDestination :
+        secondOrigin !== undefined || secondDestination !== undefined) ||
+      typeof scan !== 'boolean' || (returnAirport !== undefined && (!code(returnAirport) || returnAirport === origin ||
+        (flightOnly && returnAirport !== destination))) ||
       (multiStop !== undefined && typeof multiStop !== 'boolean') ||
-      !['AE','IN'].includes(market) || !code(origin) || !code(destination) || origin === destination || !locationName(city) || !locationName(country) ||
+      !validMarket(market) || !code(origin) || !code(destination) || origin === destination ||
+      ((!flightOnly || city != null) && !locationName(city)) || ((!flightOnly || country != null) && !locationName(country)) ||
       (originCity != null && !locationName(originCity)) || !currencies.has(currency) ||
       !Number.isInteger(adults) || adults < 1 || adults > 9 ||
-      !Number.isInteger(rooms) || rooms < 1 || rooms > Math.min(4, adults) ||
-      nights < 1 || nights > 366 || start < new Date(Date.now() - 43200000).toISOString().slice(0, 10) ||
+      (!flightOnly && (!Number.isInteger(rooms) || rooms < 1 || rooms > Math.min(4, adults))) ||
+      !date(start) || (oneWay ? end != null : !date(end) || nights < (multi ? 0 : 1) || nights > 366) ||
+      start < new Date(Date.now() - 43200000).toISOString().slice(0, 10) ||
       ((lat != null || lng != null) && !(Number.isFinite(lat) && Math.abs(lat) <= 90 &&
         Number.isFinite(lng) && Math.abs(lng) <= 180))) {
-    const publicMessage = 'Check the airports, destination, dates, currency and party size. Use up to nine adults and four rooms.'
+    const publicMessage = flightOnly ? 'Check the airports, flight dates, market, currency and number of adults (1–9).' :
+      'Check the airports, destination, dates, currency and party size. Use up to nine adults and four rooms.'
     throw Object.assign(new Error(publicMessage), { status: 400, publicMessage })
   }
+  if (flightOnly) return { origin, destination, start, ...(!oneWay && {end}), adults, currency, market, tripType, scan,
+    ...(multi && {secondOrigin,secondDestination}) }
   return { origin, destination, city, country, originCity, start, end, adults, rooms, currency, lat, lng, nights, market,
     ...(returnAirport && {returnAirport}), ...(multiStop && {multiStop}) }
 }
+
+export const validatePriceTrip = input => validateTrip(input,false)
+export const validateFlightTrip = input => validateTrip(input,true)
 
 function safeLink(url, domains) {
   try {
     const u = new URL(url)
     if (typeof url === 'string' && url.length <= 4096 &&
-        ![...u.searchParams.keys()].some(k=>/^(?:api[_-]?key|(?:access|refresh|id)[_-]?token|authorization|client_secret)$/i.test(k)) &&
+        ![...u.searchParams.keys()].some(k=>/^(?:api[_-]?key|(?:access|refresh|id|booking|departure)[_-]?token|authorization|client_secret)$/i.test(k)) &&
         u.protocol === 'https:' && !u.username && !u.password && !u.port &&
         domains.some(d => u.hostname === d || u.hostname.endsWith('.' + d))) return u.href
   } catch {}
@@ -86,17 +103,52 @@ function requireMatch(ok) {
 // Credentials are never used as cache keys or copied into diagnostics.
 const cooldowns = new WeakMap()
 const limitMessage = 'The supplier reached its request limit. Try again later.'
+const wegoCreate = 'https://api.wego.com/v1/flights/searches'
+const maxWait = 86400000
+
+// Wego meters the user and the create operation over several windows.
+// A successful final create can still read its own results. Hold only
+// subsequent creates until every exhausted window has reset.
+function wegoMeter(headers) {
+  const entries = name => (headers?.get(name) || '').split(',').flatMap(entry => {
+    const [id,...fields] = entry.trim().split(/\s*;\s*/)
+    const key = /^"(user|createFlightSearch(?:-hour|-day)?)"$/.exec(id)?.[1]
+    if (!key) return []
+    const numbers = {}
+    for (const field of fields) {
+      const pair = /^([rtw])=(\d{1,10})$/.exec(field)
+      if (pair) numbers[pair[1]] = Number(pair[2])
+    }
+    return [[key,numbers]]
+  })
+  const policy = new Map(entries('ratelimit-policy'))
+  let delay
+  for (const [name,{r,t}] of entries('ratelimit')) {
+    if (r === 0) {
+      const seconds = t ?? policy.get(name)?.w
+      if (seconds != null) delay = Math.max(delay || 0,Math.max(1,seconds)*1000)
+    } else if (r > 0 && name === 'createFlightSearch') delay ??= 0
+  }
+  return delay == null ? undefined : Math.min(delay,maxWait)
+}
+
 async function request(ctx, url, headers = {}, body) {
   ctx.signal.throwIfAborted()
   const host = new URL(url).hostname
   if (!cooldowns.has(ctx.env)) cooldowns.set(ctx.env, new Map())
   const until = cooldowns.get(ctx.env)
-  if (until.get(host) > Date.now()) throw new SupplierError(limitMessage)
+  const create = url === wegoCreate && !!body
+  if (until.get(host) > Date.now() || (create && until.get(wegoCreate) > Date.now())) throw new SupplierError(limitMessage)
   const response = await ctx.fetch(url, {
     method: body ? 'POST' : 'GET', signal: ctx.signal, redirect: 'error', cache: 'no-store',
     headers: { accept: 'application/json', ...(body && { 'content-type': 'application/json' }), ...headers },
     body: body && JSON.stringify(body)
   })
+  const meter = create && (response.ok || response.status === 429) ? wegoMeter(response.headers) : undefined
+  if (meter != null) {
+    ctx.hasWegoMeter = true
+    if (meter) until.set(wegoCreate,Math.max(until.get(wegoCreate) || 0,Date.now()+meter))
+  }
   if (!response.ok) {
     await response.body?.cancel()
     if ([401, 403].includes(response.status)) throw new SupplierError('The supplier declined access. Check the connection.')
@@ -104,7 +156,8 @@ async function request(ctx, url, headers = {}, body) {
       const retry = response.headers.get('retry-after')
       const now = Date.now()
       const next = /^\d+$/.test(retry) ? now + Number(retry) * 1000 : Date.parse(retry)
-      until.set(host, Math.max(until.get(host) || 0, Number.isFinite(next) && next > now ? next : now + 60000))
+      const reset = Number.isFinite(next) && next > now ? next : now + (meter || 60000)
+      until.set(host, Math.max(until.get(host) || 0, reset))
       throw new SupplierError(limitMessage)
     }
     throw new SupplierError('The supplier could not return prices for this search.')
@@ -119,21 +172,35 @@ function offer(title, total, note, url, image) {
 async function google(ctx, kind) {
   const { origin, destination, city, country, start, end, adults, currency } = ctx.trip
   const flight = kind === 'flight'
+  const oneWay = ctx.trip.tripType === 'oneway', multi = ctx.trip.tripType === 'multi'
+  const legs = flightRoute(ctx.trip).map(({from,to,date}) => ({departure_id:from,arrival_id:to,date}))
   const params = flight
-    ? { engine: 'google_flights', type: 1, travel_class: 1, departure_id: origin, arrival_id: destination,
-        outbound_date: start, return_date: end }
+    ? { engine:'google_flights', type:multi ? 3 : oneWay ? 2 : 1, travel_class:1,
+        ...(multi ? {multi_city_json:JSON.stringify(legs)} : {departure_id:origin, arrival_id:destination,
+          outbound_date:start, ...(!oneWay && {return_date:end})}) }
     : { engine: 'google_hotels', q: 'Hotels in ' + city + ', ' + country, check_in_date: start, check_out_date: end }
-  const query = new URLSearchParams({ ...params, adults, currency, hl: 'en', gl: ctx.trip.market.toLowerCase(), api_key: ctx.env.SERPAPI_KEY })
-  const data = await request(ctx, 'https://serpapi.com/search.json?' + query)
-  if (data.error) throw new SupplierError('SerpApi could not return this search.')
-  const p = data.search_parameters
-  requireMatch(p && (!p.engine || p.engine === params.engine) && (p.currency ?? 'USD') === currency &&
-    (!p.gl || p.gl.toUpperCase() === ctx.trip.market) &&
-    Number(p.adults ?? (flight ? 1 : 2)) === adults && Number(p.children ?? 0) === 0 &&
-    Number(p.infants_in_seat ?? 0) === 0 && Number(p.infants_on_lap ?? 0) === 0 &&
-    (flight ? p.departure_id === origin && p.arrival_id === destination &&
-      p.outbound_date === start && p.return_date === end && Number(p.type ?? 1) === 1 && Number(p.travel_class ?? 1) === 1
-      : p.check_in_date === start && p.check_out_date === end && p.q === params.q))
+  async function lookup(selection = {}) {
+    const query = new URLSearchParams({ ...params, adults, currency, hl:'en', gl:ctx.trip.market.toLowerCase(),
+      ...(ctx.flightOnly && {sort_by:2}), ...selection, api_key:ctx.env.SERPAPI_KEY })
+    const data = await request(ctx, 'https://serpapi.com/search.json?' + query)
+    if (data.error) throw new SupplierError('SerpApi could not return this search.')
+    const p = data.search_parameters
+    const routeMatches = () => {
+      if (!multi) return p.departure_id === origin && p.arrival_id === destination &&
+        p.outbound_date === start && (oneWay ? p.return_date == null : p.return_date === end)
+      const actual = typeof p.multi_city_json === 'string' ? JSON.parse(p.multi_city_json) : p.multi_city_json
+      return Array.isArray(actual) && actual.length === legs.length &&
+        legs.every((leg,i) => Object.keys(leg).every(k => actual[i]?.[k] === leg[k]))
+    }
+    requireMatch(p && (!p.engine || p.engine === params.engine) && (p.currency ?? 'USD') === currency &&
+      (!p.gl || p.gl.toUpperCase() === ctx.trip.market) &&
+      Number(p.adults ?? (flight ? 1 : 2)) === adults && Number(p.children ?? 0) === 0 &&
+      Number(p.infants_in_seat ?? 0) === 0 && Number(p.infants_on_lap ?? 0) === 0 &&
+      (flight ? routeMatches() && Number(p.type ?? 1) === params.type && Number(p.travel_class ?? 1) === 1
+        : p.check_in_date === start && p.check_out_date === end && p.q === params.q))
+    return data
+  }
+  const data = await lookup()
   if (!flight) {
     return (data.properties || []).map(item => {
       const inclusive = item.total_rate?.extracted_after_taxes_fees
@@ -143,8 +210,27 @@ async function google(ctx, kind) {
   }
   const web = safeLink(data.search_metadata?.google_flights_url, ['google.com'])
   const linked = web && new URL(web)
-  return googleFlights(data, ctx.trip, linked && linked.pathname.startsWith('/travel/flights') &&
+  const choices = googleChoices(data, ctx.trip)
+  const previews = googleFlights(choices, ctx.trip, linked && linked.pathname.startsWith('/travel/flights') &&
     linked.searchParams.has('tfs') ? web : undefined)
+  // Only a deliberate single-route fare search can spend two extra lookups.
+  // Keep the first response as previews if a follow-up fails or expires.
+  const out = choices[0]
+  if (!ctx.flightOnly || !out || (ctx.trip.scan && oneWay)) return previews
+  try {
+    const returns = oneWay ? null : await lookup({departure_token:out.token})
+    const back = oneWay ? null : googleChoices(returns,ctx.trip,true)[0]
+    if (!oneWay && !back) return previews
+    if (ctx.trip.scan) {
+      return returns.search_parameters.departure_token === out.token ?
+        [googlePair(ctx.trip,out,back), ...previews.slice(1)] : previews
+    }
+    const booking = await lookup({booking_token:oneWay ? out.token : back.token})
+    const sellers = googleSellers(booking, ctx.trip, out, back)
+    return sellers.length ? [...sellers, ...previews.slice(1)] : previews
+  } catch {
+    return previews
+  }
 }
 
 function skyDate(day) {
@@ -156,15 +242,15 @@ function leg(from, to, day) {
 }
 
 async function skyscanner(ctx, kind) {
-  const { origin, destination, start, end, adults, rooms, currency } = ctx.trip
+  const { start, end, adults, rooms, currency } = ctx.trip
   const flight = kind === 'flight'
   const base = 'https://partners.api.skyscanner.net/apiservices/' +
     (flight ? 'v3/flights' : 'v1/hotels') + '/live/search/'
   const headers = { 'x-api-key': ctx.env.SKYSCANNER_API_KEY }
-  const query = { market: ctx.trip.market, locale: 'en-GB', currency, adults }
+  const query = { market: skyMarket(ctx.trip.market), locale: 'en-GB', currency, adults }
   const body = { query }
   if (flight) {
-    query.queryLegs = [leg(origin, destination, start), leg(destination, origin, end)]
+    query.queryLegs = flightRoute(ctx.trip).map(l => leg(l.from,l.to,l.date))
     query.cabinClass = 'CABIN_CLASS_ECONOMY'
   } else {
     Object.assign(query, { rooms, entityId: String(ctx.skyId), checkinDate: skyDate(start), checkoutDate: skyDate(end) })
@@ -173,7 +259,7 @@ async function skyscanner(ctx, kind) {
   let data = await request(ctx, base + 'create', headers, body)
   const token = data.sessionToken
   let results = data.content?.results || {}
-  for (const delay of [800, 1700]) {
+  for (const delay of ctx.deep ? [800, 1300, 1800, 2300] : [800, 1700]) {
     if (!token || data.status === 'RESULT_STATUS_COMPLETE' || data.status === 'RESULT_STATUS_FAILED') break
     await ctx.pause(delay, null, { signal: ctx.signal })
     data = await request(ctx, base + 'poll/' + encodeURIComponent(token), headers,
@@ -193,7 +279,7 @@ async function skyscanner(ctx, kind) {
       .filter(x => x.url)
   }
   return skyFlights(results, ctx.trip, data.status === 'RESULT_STATUS_COMPLETE',
-    url => safeLink(url, ['skyscanner.net', 'skyscnr.com', 'skyscanner.com']))
+    url => safeLink(url, ['skyscanner.net', 'skyscnr.com', 'skyscanner.com', skyHost(ctx.trip.market)]))
 }
 
 async function wego(ctx, kind) {
@@ -202,7 +288,7 @@ async function wego(ctx, kind) {
   const base = 'https://api.wego.com/v1/' + kind + 's/'
   const headers = { authorization: 'Bearer ' + ctx.env.WEGO_ACCESS_TOKEN }
   const location = lat != null && lng != null ? { lat, lng } : { cityCode: destination }
-  const params = flight ? { from: origin, to: destination, fromDate: start, toDate: end, cabin: 'economy' }
+  const params = flight ? { from: origin, to: destination, fromDate: start, ...(end && {toDate:end}), cabin: 'economy' }
     : { ...location, checkIn: start, checkOut: end, rooms }
   Object.assign(params, { currency, adults, siteCode: ctx.trip.market })
   const created = await request(ctx, base + 'searches', headers, params)
@@ -214,7 +300,7 @@ async function wego(ctx, kind) {
   const endpoint = base + 'searches/' + encodeURIComponent(created.searchId) +
     '/results?' + new URLSearchParams({ currency, sort: 'price_asc', pageSize: flight ? flightLimit : 10 })
   let data, previous, settled = false
-  for (const delay of [350, 800, 1800]) {
+  for (const delay of ctx.deep ? [350, 800, 1500, 2000] : [350, 800, 1800]) {
     await ctx.pause(delay, null, { signal: ctx.signal })
     data = await request(ctx, endpoint, headers)
     requireMatch(data.searchId === created.searchId)
@@ -231,29 +317,34 @@ async function wego(ctx, kind) {
   if (flight) {
     // Only Wego can issue the durable dated link. Use it before a general
     // search fallback, never construct a route from a guessed city slug.
-    const link = raw => safeLink(raw, ['wego.com', 'wego.co.in', 'wego.ae'])
+    const link = raw => safeLink(raw, ['wego.com', 'wego.co.in', 'wego.ae', wegoHost(ctx.trip.market)])
     const optional = async url => {
       const signal = AbortSignal.any([ctx.signal, AbortSignal.timeout(2500)])
       try { return await request({...ctx,signal}, url, headers) }
-      catch { ctx.signal.throwIfAborted() }
+      // Keep earlier valid fares if a later optional request times out.
+      // The caller still propagates cancellation before returning anything.
+      catch { return undefined }
     }
-    const search = await optional(base + 'search-link?' + new URLSearchParams(params))
-    const web = link(search?.searchUrl)
     const dictionary = data.metadata?.filterOptions?.airlines
     const cards = data.results.filter(card => {
-      if (!positive(card?.price?.total) || card.legs?.length !== 2) return false
+      if (!wegoPrice(card?.price,ctx.trip)) return false
       return matchesRoute(ctx.trip, wegoLegs(card.legs, dictionary))
-    }).slice(0, flightLimit)
+    }).sort((a,b) => a.price.total-b.price.total).slice(0, flightLimit)
+    if (!cards.length) return []
     const query = new URLSearchParams({searchId:created.searchId, currency})
-    const flights = await Promise.all(cards.map(async (card, index) => {
-      // Fetch detailed sellers and fares only for the first three picks.
-      const id = card.tripId
-      const detail = index < 3 && typeof id === 'string' && id.startsWith(created.searchId + ':') &&
-        /^[A-Za-z0-9._:~=-]{1,256}$/.test(id)
-        ? await optional(base + 'trips/' + encodeURIComponent(id) + '?' + query) : null
-      return wegoFlights(ctx.trip, card, detail, dictionary, settled, web, link)
-    }))
-    return flights.flat()
+    const search = !ctx.trip.scan && optional(base + 'search-link?' + new URLSearchParams(params))
+    // Wego trip IDs are opaque. Reuse the original search, deduplicate IDs
+    // and fetch every seller on each selected trip in small parallel batches.
+    const ids = [...new Set(cards.map(card => card.tripId).filter(id => typeof id === 'string' &&
+      /^[A-Za-z0-9._:~=-]{1,512}$/.test(id) && id !== '.' && id !== '..'))].slice(0, ctx.trip.scan ? 1 : ctx.deep ? 12 : 3)
+    const details = new Map()
+    for (let offset = 0; offset < ids.length && !ctx.signal.aborted; offset += 4) {
+      await Promise.all(ids.slice(offset,offset+4).map(async id => {
+        details.set(id, await optional(base + 'trips/' + encodeURIComponent(id) + '?' + query))
+      }))
+    }
+    const web = link((await search)?.searchUrl)
+    return cards.flatMap(card => wegoFlights(ctx.trip, card, details.get(card.tripId), dictionary, settled, web, link))
   }
   const s = data.stay
   requireMatch(s?.checkIn === start && s.checkOut === end && s.nights === nights && sameParty(s.occupancy))
@@ -299,7 +390,7 @@ const byPrice = (a, b) => Number(!!a.partial) - Number(!!b.partial) || a.total -
 // Preserve the cheapest comparable option from each named seller before
 // filling the remaining space with other fares. An incomplete schedule must
 // never displace a complete one. No supplier identifiers enter the payload.
-function flightSelection(rows) {
+function flightSelection(rows, limit) {
   const selected = []
   for (const partial of [false, true]) {
     const sellers = new Set(), others = []
@@ -309,11 +400,11 @@ function flightSelection(rows) {
       if (name && !sellers.has(name)) {
         sellers.add(name)
         selected.push(row)
-        if (selected.length === flightLimit) break
-      } else if (others.length < flightLimit) others.push(row)
+        if (selected.length === limit) break
+      } else if (others.length < limit) others.push(row)
     }
-    selected.push(...others.slice(0, flightLimit - selected.length))
-    if (selected.length === flightLimit) break
+    selected.push(...others.slice(0, limit - selected.length))
+    if (selected.length === limit) break
   }
   return selected.sort(byPrice)
 }
@@ -321,6 +412,9 @@ function flightSelection(rows) {
 async function runSource(ctx, source, kind, links) {
   const { name, id, configured } = source
   const result = (status, note, quotes = []) => ({ source: { id, name, kind, status, note }, quotes })
+  if (id === 'wego' && ctx.trip.tripType === 'multi') {
+    return result('unavailable', 'Wego supports one-way and return searches. Check multi-city flights on its site.')
+  }
   if (kind === 'flight' && ctx.trip.returnAirport && ctx.trip.returnAirport !== ctx.trip.destination) {
     return result('unavailable', 'This provider search requires a return from the same airport.')
   }
@@ -346,19 +440,22 @@ async function runSource(ctx, source, kind, links) {
     const sorted = offers.filter(x => positive(x?.total) && label(x.title) && (x.url || fallback))
       .sort(byPrice)
     const distinct = sorted.filter(item => {
-      const identity = kind === 'flight' ? JSON.stringify([item.legs, item.seller, item.total]) : item.title
+      const identity = kind === 'flight' ? JSON.stringify([item.legs, item.seller?.toLowerCase(), Math.round(item.total*round)]) : item.title
       if (seen.has(identity)) return false
       seen.add(identity)
       return true
     })
     const quotes = []
-    for (const item of kind === 'flight' ? flightSelection(distinct) : distinct.slice(0,3)) {
+    for (const item of kind === 'flight' ? flightSelection(distinct,ctx.deep ? explorerLimit : flightLimit) : distinct.slice(0,3)) {
       const total = Math.round(item.total * round) / round
       if (total <= 0) continue
       const photo = kind === 'hotel' && registerHotelPhoto(id, item.image)
       quotes.push({
         id: destination + '-' + id + '-' + kind + '-' + quotes.length, provider: name, kind, title: item.title, total,
-        origin, destination, start, end, market:ctx.trip.market, sourceType: 'supplier',
+        origin, destination, start, ...(end && {end}), market:ctx.trip.market, sourceType: 'supplier',
+        ...(ctx.flightOnly && {tripType:ctx.trip.tripType}),
+        ...(ctx.trip.tripType === 'oneway' && {oneWay:true}),
+        ...(ctx.trip.tripType === 'multi' && {secondOrigin:ctx.trip.secondOrigin, secondDestination:ctx.trip.secondDestination}),
         ...(photo && { photo }),
         ...(kind === 'flight' && { airlines:item.airlines, legs:item.legs, linkType:item.linkType,
           partial:item.partial, ...(item.seller && {seller:item.seller}), ...(item.perAdult && {perAdult:item.perAdult}) }),
@@ -377,15 +474,23 @@ async function runSource(ctx, source, kind, links) {
   }
 }
 
-export async function comparePrices(input, signal, { env = process.env, fetch = globalThis.fetch, pause = wait } = {}) {
-  const trip = validatePriceTrip(input)
+async function compare(input, signal, { env = process.env, fetch = globalThis.fetch, pause = wait } = {}, flightOnly) {
+  const trip = flightOnly ? validateFlightTrip(input) : validatePriceTrip(input)
   const timeout = AbortSignal.timeout(15000)
-  const ctx = { trip, env, fetch, pause, signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+  const ctx = { trip, env, fetch, pause, flightOnly, deep:flightOnly && !trip.scan, signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     skyId: cityIds(env.SKYSCANNER_HOTEL_IDS)[trip.destination], agodaId: cityIds(env.AGODA_CITY_IDS)[trip.destination] }
-  const links = providerLinks(trip)
+  const include = kind => !flightOnly || kind === 'flight'
+  const links = providerLinks(trip).filter(link => include(link.kind))
   const outcomes = await Promise.all(providerStatus(env).flatMap(source =>
-    source.kinds.map(kind => runSource(ctx, source, kind, links))))
+    source.kinds.filter(include).map(kind => runSource(ctx, source, kind, links))))
   signal?.throwIfAborted()
+  const cooldown = cooldowns.get(env)
+  const next = Math.max(cooldown?.get(wegoCreate) || 0,cooldown?.get('api.wego.com') || 0)
+  const waitMs = Math.min(maxWait,Math.max(0,Math.ceil((next-Date.now())/1000)*1000))
+  const report = flightOnly && trip.tripType !== 'multi' && present(env.WEGO_ACCESS_TOKEN) && (ctx.hasWegoMeter || waitMs > 0)
   return { quotes: outcomes.flatMap(x => x.quotes).sort((a, b) => a.kind.localeCompare(b.kind) || byPrice(a,b)),
-    sources: outcomes.map(x => x.source), links }
+    sources: outcomes.map(x => x.source), links, ...(report && {wegoWaitMs:waitMs}) }
 }
+
+export const comparePrices = (input, signal, options) => compare(input,signal,options,false)
+export const getFlightPrices = (input, signal, options) => compare(input,signal,options,true)

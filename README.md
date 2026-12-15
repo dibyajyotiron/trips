@@ -19,20 +19,21 @@
 <p align="center">
   <a href="#install">Install</a> ·
   <a href="#plan-a-trip">Plan a trip</a> ·
+  <a href="#find-cheaper-flights">Flights</a> ·
   <a href="#understand-the-price">Prices</a> ·
   <a href="#privacy">Privacy</a> ·
   <a href="#build-from-source">Build</a>
 </p>
 
-The screenshots show the real planner with fictional traveller details, airlines, sellers, itineraries and prices in USD. No live booking or personal account was used.
+The screenshots show the real planner with fictional traveller details, airlines, sellers, itineraries and sample prices. No live booking or personal account was used.
 
 ## Install
 
-**[Download Trips 2.3.2 for Mac](https://github.com/dibyajyotiron/trips/releases/download/v2.3.2/Trips-2.3.2.dmg)** · [All releases](https://github.com/dibyajyotiron/trips/releases) · Apple silicon · macOS Sonoma 14 or later
+**[Download Trips 2.4.0 for Mac](https://github.com/dibyajyotiron/trips/releases/download/v2.4.0/Trips-2.4.0.dmg)** · [All releases](https://github.com/dibyajyotiron/trips/releases) · Apple silicon · macOS Sonoma 14 or later
 
 1. Quit any older copy of Trips. Open the release’s **.dmg** and drag **Trips** to Applications. Open it from there.
 2. Choose **Sign in with ChatGPT**. Review the request in your browser, then return to Trips. Research requires an eligible account with plan access enabled. No OpenAI API key is needed.
-3. Choose **Trips → Check for Updates…** any time. Enable **Automatically Check for Updates** for background checks. Trips verifies the signed feed and download, then asks before installing.
+3. Click the **download arrow** at the bottom left to check for an update and download it when available. Trips checks signatures and asks before installation and restart. In versions 2.3.0 to 2.3.2, use **Trips → Check for Updates…** to get this version. Save your work before restarting.
 
 **Upgrading from 2.2 or earlier?** Install 2.3.0 or newer once. Older builds have no updater. Keep the same macOS account and allow Trips to access its Keychain item so it can migrate your saved data.
 
@@ -73,13 +74,28 @@ Open **Saved** while a plan is running. Return to **Explore** to pick up where y
 
 For stays of 14 nights or more, **Route style** lets you move roughly once a week, travel more slowly or choose one base. Unless you choose one base, **Multi-stop first** brings routes with several overnight stops to the top when available. Choose **Best match** to return to the original ranking. Trips can plan several stays with check-in dates, transfers and a different airport for the flight home. When Trips can locate each stop, the globe shows a button with the number of stays. For the Vietnam example below, choose **View 3 stays** and step through the route. The lines show the sequence of places. Use the transport links for actual connections.
 
+## Find cheaper flights
+
+Open **Flights** to compare economy fares without creating a trip. From a trip’s Costs tab, **Explore flexible dates** opens the same search with its airports and dates filled in.
+
+![A sample seven-by-seven date grid for two adults. The lowest fictional return price is highlighted in mint.](docs/images/flight-matrix.jpg)
+
+1. Choose **One way**, **Round trip** or **Multi-city** for two flights. Pick your airports by code or city. **Auto** follows your departure country. For example, CCU selects India and DXB selects the UAE. Choose a different booking market or currency yourself at any time.
+2. Pick **Exact**, **Around**, **Between** or **After** for each departure. To compare a week in both directions, use **Around** and **± 3 days** twice. That gives up to 49 valid combinations. For a one-way search starting today, choose **Today**, **Around** and **± 14 days**. Past days drop out.
+3. Choose **Scan** for connected suppliers. Each cell shows a group price. The lowest complete fare is highlighted as results arrive. Select another cell to inspect it, or click the lowest price to follow the best result again. **Check sellers** runs a deeper search on that itinerary. Larger scans can consume paid provider credits. Trips displays the potential SerpApi usage in advance.
+4. **Research with ChatGPT** checks public prices in batches of up to 49 combinations. Exact public references are labelled **Web**. Some pages show prices only after you open them, so some dates may have no quote. You can also open the regional Google Flights, Skyscanner and Wego searches directly.
+
+**Connect Wego** is the simplest way to get supplier fares inside Trips without entering a key. Google Flights through SerpApi and Skyscanner Live Prices need separate provider access. Some sellers and markets are unavailable. See [flight coverage and limits](explorer/PROVIDERS.md).
+
+Scans keep running while you visit **Explore** or **Saved**. Return to **Flights** to see recent scans or stop one. Closing the app, reloading or signing out ends the session.
+
 ## Understand the price
 
 ![Bangkok flight comparison with fictional airlines, local departure times and group prices](docs/images/costs.jpg)
 
 Compare the airlines and sellers returned by connected suppliers. Filter the list, sort by total, journey time or stops, and choose **Use total** to apply a fare to your budget. **Clear total** restores the suggested price. Google Flights, Skyscanner and Wego also have direct search links.
 
-Trips shows up to 50 flight offers per connected source. Results depend on provider access and inventory. Outbound-only options, unfinished searches and incomplete fares appear separately and stay out of the group total.
+The trip planner and each scan cell show up to 50 flight offers per connected source. A detailed search in Flights can show up to 150 per source. Results depend on provider access and inventory. Outbound-only options, unfinished searches and incomplete fares appear separately and stay out of the group total.
 
 Choose **Lowest trip total** on the shortlist to compare trips with every cost category filled in. Estimates count and incomplete budgets appear last.
 

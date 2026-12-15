@@ -69,12 +69,13 @@ final class Trips: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
         flyover?.close()
         browser?.configuration.userContentController.removeScriptMessageHandler(forName: FlyoverHandler.name)
         browser?.configuration.userContentController.removeScriptMessageHandler(forName: "tripsVault", contentWorld: .page)
+        browser?.configuration.userContentController.removeScriptMessageHandler(forName: TripsUpdater.channel, contentWorld: .defaultClient)
         companion.stop()
     }
 
     private func makeWindow() {
         window.delegate = self
-        window.title = "Trips 2.3.2"
+        window.title = "Trips 2.4.0"
         window.isRestorable = false
         window.minSize = NSSize(width: 440, height: 540)
         window.isReleasedWhenClosed = false
@@ -138,7 +139,8 @@ final class Trips: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
             configuration.userContentController.add(handler, name: FlyoverHandler.name)
             configuration.websiteDataStore = .nonPersistent()
             configuration.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "tripsVault")
-            configuration.applicationNameForUserAgent = "TripsDesktop/2.3.2"
+            updates.attach(to: configuration.userContentController, handler: self)
+            configuration.applicationNameForUserAgent = "TripsDesktop/2.4.0"
             let web = WKWebView(frame: root.bounds, configuration: configuration)
             web.isHidden = true
             web.underPageBackgroundColor = window.backgroundColor
@@ -341,10 +343,19 @@ final class Trips: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
     // The separate migration view never receives a script handler or session cookie.
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
                                replyHandler: @escaping @MainActor @Sendable (Any?, String?) -> Void) {
-        guard message.name == "tripsVault", let web = browser, message.webView === web,
+        guard let web = browser, message.webView === web,
               let vault, let server = companion.server, isPlanner(message.frameInfo, server: server),
-              let page = web.url, server.isLocal(page), ["/", "/explore/", "/explore/index.html"].contains(page.path),
-              let request = message.body as? [String: String] else { replyHandler(nil, "Unavailable"); return }
+              let page = web.url, server.isLocal(page), ["/", "/explore/", "/explore/index.html"].contains(page.path)
+        else { replyHandler(nil, "Unavailable"); return }
+        if message.name == TripsUpdater.channel {
+            guard !web.isHidden, window.isKeyWindow, let action = message.body as? String,
+                  action == "download" || action == "cancel" else { replyHandler(nil, "Unavailable"); return }
+            updates.handle(action)
+            replyHandler(true, nil)
+            return
+        }
+        guard message.name == "tripsVault", let request = message.body as? [String: String]
+        else { replyHandler(nil, "Unavailable"); return }
         Task {
             do {
                 if request["action"] == "load" {
@@ -371,6 +382,10 @@ final class Trips: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
     }
 
     func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
+        if view === browser, let page = view.url, companion.server?.isLocal(page) == true {
+            updates.bind(to: view)
+            return
+        }
         guard view === migrationView, let server = companion.server, let vault,
               let page = view.url, server.isLocal(page), page.path == "/private-migration"
         else { return }

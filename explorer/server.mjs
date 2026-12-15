@@ -95,7 +95,7 @@ async function readJson(req) {
   return body
 }
 
-export async function createHandler({ authRoutes, planStatus, research, comparePrices, providerStatus = () => [],
+export async function createHandler({ authRoutes, planStatus, research, comparePrices, flightPrices, flightResearch, providerStatus = () => [],
   wegoRoutes, wegoStatus = () => ({connected:false}), project = root, publicDir = join(project, 'public') }) {
   const desktop = process.env.TRIPS_DESKTOP === '1'
   return async function handle(req, res) {
@@ -147,18 +147,20 @@ export async function createHandler({ authRoutes, planStatus, research, compareP
         return
       }
       if (path === '/api/providers' && req.method === 'GET') return send(res, 200, {providers: providerStatus(req), wego: wegoStatus(req)})
-      if (path === '/api/quotes' && comparePrices) {
+      const pricesForRoute = path === '/api/flights' ? flightPrices : path === '/api/quotes' ? comparePrices : null
+      if (pricesForRoute) {
         if (req.method !== 'POST') fail(405, 'Method not allowed.')
         const input = await readJson(req)
         // Allow map browsing before OAuth. Reject outside origins and keep
         // the route private to this installation, including for reads.
         const controller = new AbortController()
         res.once('close', () => controller.abort())
-        const prices = await comparePrices(input, AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]), req)
+        const prices = await pricesForRoute(input, AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]), req)
         if (!res.destroyed) send(res, 200, prices)
         return
       }
-      if (path !== '/api/research') fail(404, 'Not found.')
+      const researchForRoute = path === '/api/flights/research' ? flightResearch : path === '/api/research' ? research : null
+      if (!researchForRoute) fail(404, 'Not found.')
       if (req.method !== 'POST') fail(405, 'Method not allowed.')
       const body = await readJson(req)
       if (!planStatus(req)) fail(401, 'Sign in with ChatGPT and allow plan usage to research this trip.')
@@ -167,7 +169,7 @@ export async function createHandler({ authRoutes, planStatus, research, compareP
       res.once('close', () => cancel.abort())
       const signal = cancel.signal
       if (res.destroyed) return
-      const result = await research(req, body, signal)
+      const result = await researchForRoute(req, body, signal)
       if (!res.destroyed) send(res, 200, result)
     } catch (err) {
       if (res.destroyed || res.headersSent) return
@@ -193,15 +195,21 @@ async function main() {
     return
   }
   const { authRoutes, planStatus } = await import('./siwc.mjs')
-  const { research } = await import('./research.mjs')
+  const { research, researchFlightWindow } = await import('./research.mjs')
   if (![authRoutes, planStatus, research].every(fn => typeof fn === 'function')) throw Error('Missing module.')
-  const { comparePrices, providerStatus } = await import('./providers.mjs')
+  const { comparePrices, providerStatus, getFlightPrices, validateFlightTrip } = await import('./providers.mjs')
   const { withPrices } = await import('./pricing.mjs')
   const { wegoEnv, wegoRoutes, wegoStatus } = await import('./wego.mjs')
   const priceFor = (input, signal, req) => comparePrices(input, signal, {env: wegoEnv(req)})
   const statusFor = req => providerStatus(wegoEnv(req))
   const handle = await createHandler({ authRoutes, planStatus, wegoRoutes, wegoStatus,
     comparePrices: priceFor, providerStatus: statusFor,
+    flightPrices: (input, signal, req) => getFlightPrices(input, signal, {env: wegoEnv(req)}),
+    flightResearch: (req, input, signal) => {
+      const rows = input?.trips ?? [input]
+      if (!Array.isArray(rows) || !rows.length || rows.length > 49) fail(400, 'Choose 1–49 flight date combinations per research request.')
+      return researchFlightWindow(req, rows.map(row => validateFlightTrip(row)), signal)
+    },
     research: (req, body, signal) => withPrices(research, (query, abort) => priceFor(query, abort, req),
       () => statusFor(req))(req, body, signal)
   })

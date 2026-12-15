@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { comparePrices, providerStatus } from './providers.mjs'
+import { comparePrices, getFlightPrices, providerStatus, validateFlightTrip } from './providers.mjs'
 import { providerLinks } from './provider-links.mjs'
 
 // Every outbound request is intercepted. Never use credentials or live services.
@@ -23,7 +23,9 @@ function fixture(env, handle) {
     const data = await handle(call)
     return data instanceof Response ? data : Response.json(data)
   }
-  return { calls, search: (input = trip, signal) => comparePrices(input, signal, { env, fetch, pause: async () => {} }) }
+  const options = { env, fetch, pause: async () => {} }
+  return { calls, search: (input = trip, signal) => comparePrices(input, signal, options),
+    flights: (input = trip, signal) => getFlightPrices(input, signal, options) }
 }
 
 function googleOutbound(time = '09:00') {
@@ -408,4 +410,234 @@ test('Skyscanner preserves seller coverage in its 50-row limit and gives complet
   assert.equal(quotes.at(-1).seller,'Another seller')
   assert.equal(quotes.at(-1).total,2059)
   assert.equal(new Set(quotes.map(q=>q.id)).size,50)
+})
+
+test('flight-only validation ignores rooms, defaults to the origin market, rejects wrong leg combinations and never calls hotels', async () => {
+  const mock = fixture(config,()=>({}))
+  assert.equal(validateFlightTrip({...trip,origin:'DXB'}).market,'AE')
+  assert.equal(validateFlightTrip({...trip,origin:'NRT'}).market,'JP')
+  assert.equal(validateFlightTrip({...trip,adults:9,rooms:5}).adults,9)
+  for (const invalid of [{tripType:'other'},{tripType:'multi'},{tripType:'oneway'},{secondOrigin:'BOM'},
+    {tripType:'multi',secondOrigin:'DEL',secondDestination:'DEL'},{scan:'true'},{market:'XX'},
+    {tripType:'oneway',end:undefined,start:year+'-04-31'},{returnAirport:'HKT'}]) {
+    await assert.rejects(mock.flights({...trip,...invalid}),e=>e.status===400)
+  }
+  assert.equal(mock.calls.length,0)
+  const result = await mock.flights({...trip,origin:'LHR',currency:'GBP',passport:'private',notes:'private'})
+  assert.equal(mock.calls.length,3)
+  assert.equal(mock.calls.find(c=>c.body?.siteCode).body.siteCode,'GB')
+  assert.equal(mock.calls.find(c=>c.body?.query).body.query.market,'UK')
+  assert.equal(mock.calls.find(c=>c.url.hostname==='serpapi.com').url.searchParams.get('gl'),'gb')
+  assert(!JSON.stringify(mock.calls).includes('private'))
+  assert([...result.sources,...result.links].every(x=>x.kind==='flight'))
+  const none=fixture({},()=>assert.fail('network'))
+  const offline=await none.flights()
+  assert.equal(none.calls.length,0)
+  assert.equal(offline.links.length,3)
+  assert(offline.sources.every(x=>x.status==='unconfigured'))
+})
+
+function googleFixture(type='return') {
+  const one=type==='oneway', multi=type==='multi'
+  const tag=one?'One way':multi?'Multi-city':'Round trip'
+  const second={airline:'Sky',flight_number:'SK 42',
+    departure_airport:{id:multi?'KUL':'BKK',time:trip.end+' 14:00'},
+    arrival_airport:{id:multi?'DXB':'CCU',time:trip.end+' 20:00'}}
+  const out={flights:[googleOutbound()],type:tag,price:2300,
+    ...(one?{booking_token:'private-out'}:{departure_token:'private-out'})}
+  const back={flights:[second],type:tag,price:2350,booking_token:'private-back'}
+  const selected=one?[out]:[out,back]
+  const booking_options=[
+    {together:{book_with:'Best broker',price:2400,booking_request:{url:'https://evil.example/',post_data:'private-post'}}},
+    {together:{book_with:'Example',price:2500}},{together:{book_with:'Example',price:2500}},
+    {separate_tickets:true,together:{book_with:'Separate',price:4}},
+    {together:{book_with:'Foreign',price:3,currency:'USD'}},
+    {together:{book_with:'Per person',price:35,price_per_person:35}}
+  ]
+  const state={booking_options,selected_flights:selected}
+  const mock=fixture({SERPAPI_KEY:key},({url})=>{
+    const p=Object.fromEntries(url.searchParams)
+    const data=p.booking_token?state:p.departure_token?{other_flights:[back]}:{best_flights:[out]}
+    return {search_parameters:{...p,...(p.departure_token && state.echo)},...data}
+  })
+  return {...mock,state}
+}
+
+test('Google checks the selected two legs and each single-booking seller without exposing tokens or checkout data', async () => {
+  const mock=googleFixture()
+  const {quotes}=await mock.flights()
+  assert.equal(mock.calls.length,3)
+  assert(mock.calls.every(c=>c.url.searchParams.get('sort_by')==='2'))
+  assert.equal(mock.calls[1].url.searchParams.get('departure_token'),'private-out')
+  assert.equal(mock.calls[2].url.searchParams.get('booking_token'),'private-back')
+  assert(!mock.calls[2].url.searchParams.has('departure_token'))
+  assert.deepEqual(quotes.map(q=>[q.seller,q.total]),[['Best broker',2400],['Example',2500]])
+  assert(quotes.every(q=>q.tripType==='return' && !q.partial && q.legs.length===2 && q.linkType==='search'))
+  assert(!/private|evil|fixture-secret/.test(JSON.stringify(quotes)))
+  mock.state.selected_flights=[mock.state.selected_flights[0],{flights:[googleOutbound()]}]
+  const mismatch=await mock.flights()
+  assert.deepEqual(mismatch.quotes.map(q=>[q.partial,q.seller]),[[true,undefined]])
+})
+
+test('matrix scans use at most two Google requests and only accept the return price tied to the selected outbound', async () => {
+  const mock=googleFixture()
+  const {quotes}=await mock.flights({...trip,scan:true})
+  assert.equal(mock.calls.length,2)
+  assert.deepEqual(quotes.map(q=>[q.legs.length,q.partial,q.total]),[[2,false,2350]])
+  mock.state.echo={departure_token:'different'}
+  const changed=await mock.flights({...trip,scan:true})
+  assert.equal(changed.quotes[0].partial,true)
+  assert.equal(changed.quotes[0].legs.length,1)
+  const one=googleFixture('oneway')
+  const direct=await one.flights({...trip,tripType:'oneway',end:undefined,scan:true})
+  assert.equal(one.calls.length,1)
+  assert.equal(direct.quotes[0].oneWay,true)
+  assert.equal(direct.quotes[0].partial,false)
+})
+
+test('one-way supplier searches omit the return leg and keep only the correct complete schedules',async()=>{
+  const input={...trip,tripType:'oneway',end:undefined}
+  const google=googleFixture('oneway')
+  const results=await google.flights(input)
+  assert.equal(google.calls.length,2)
+  assert(google.calls.every(c=>c.url.searchParams.get('type')==='2' && !c.url.searchParams.has('return_date')))
+  const mock=fixture({SKYSCANNER_API_KEY:key,WEGO_ACCESS_TOKEN:key},({url,method})=>{
+    if(url.hostname.includes('skyscanner')){
+      const route=skyRoute(),pricingOptions=[{price:{amount:1000,unit:'PRICE_UNIT_WHOLE'},items:[{agentId:'x'}]}]
+      return {status:'RESULT_STATUS_COMPLETE',content:{results:{...route,agents:{x:{name:'Sky A'}},
+        itineraries:{valid:{legIds:['out'],pricingOptions},invalid:{legIds:['out','back'],pricingOptions}}}}}
+    }
+    const tripId='opaque-1',legs=wegoRoute().slice(0,1)
+    if(method==='POST')return {searchId:'search',siteCode:'IN'}
+    if(url.pathname.endsWith('/search-link'))return {}
+    if(url.pathname.includes('/trips/'))return {tripId,outbound:legs[0],fares:[{providerName:'Wego A',price:{total:900}}]}
+    return {searchId:'search',currencyCode:'INR',metadata:{snapshotTripCount:2,snapshotFareCount:2},
+      results:[{tripId,legs,price:{total:850}},{tripId:'wrong',legs:wegoRoute(),price:{total:22}}]}
+  })
+  const {quotes}=await mock.flights(input)
+  assert.equal(mock.calls[0].body.query.queryLegs.length,1)
+  assert(!('toDate' in mock.calls[1].body))
+  assert.deepEqual(quotes.map(q=>q.total),[900,1000])
+  assert([...quotes,...results.quotes].every(q=>q.tripType==='oneway' && q.oneWay &&
+    !q.end && q.legs.length===1 && !q.partial))
+})
+
+test('multi-city sends both distinct airport pairs to Google and Skyscanner and never substitutes a Wego return',async()=>{
+  const input={...trip,tripType:'multi',secondOrigin:'KUL',secondDestination:'DXB'}
+  const google=googleFixture('multi')
+  const {quotes}=await google.flights(input)
+  assert.equal(quotes.length,2)
+  for(const {url} of google.calls){
+    assert.equal(url.searchParams.get('type'),'3')
+    assert(!url.searchParams.has('outbound_date') && !url.searchParams.has('return_date'))
+    assert.deepEqual(JSON.parse(url.searchParams.get('multi_city_json'))[1],
+      {departure_id:'KUL',arrival_id:'DXB',date:trip.end})
+  }
+  const mock=fixture({WEGO_ACCESS_TOKEN:key,SKYSCANNER_API_KEY:key},()=>{
+    const route=skyRoute()
+    route.places.c={iata:'KUL'}
+    route.places.d={iata:'DXB'}
+    route.legs.next={...route.legs.back,originPlaceId:'c',destinationPlaceId:'d'}
+    const pricingOptions=[{price:{amount:4000,unit:'PRICE_UNIT_WHOLE'},items:[{agentId:'x'}]}]
+    return {status:'RESULT_STATUS_COMPLETE',content:{results:{...route,
+      itineraries:{ok:{legIds:['out','next'],pricingOptions},wrong:{legIds:['out','back'],pricingOptions}}}}}
+  })
+  const sky=await mock.flights(input)
+  assert.equal(mock.calls.length,1)
+  const second=mock.calls[0].body.query.queryLegs[1]
+  assert.equal(second.originPlaceId.iata,'KUL')
+  assert.equal(second.destinationPlaceId.iata,'DXB')
+  assert.equal(sky.sources.find(s=>s.id==='wego').status,'unavailable')
+  assert.equal(sky.quotes.length,1)
+  assert([...quotes,...sky.quotes].every(q=>q.tripType==='multi' && q.secondOrigin==='KUL' &&
+    q.secondDestination==='DXB' && !q.partial && q.legs.length===2))
+})
+
+test('dedicated Wego search expands twelve cheapest eligible trips, keeping all sellers and reusing one search',async()=>{
+  const cards=Array.from({length:15},(_,i)=>{
+    const legs=wegoRoute()
+    legs[0].departsAt=trip.start+'T01:'+String(i).padStart(2,'0')+':00+05:30'
+    return {tripId:'opaque-'+i,legs,price:{total:4000+i}}
+  })
+  const mock=fixture({WEGO_ACCESS_TOKEN:key},({url,method})=>{
+    if(method==='POST')return {searchId:'search',siteCode:'IN'}
+    if(url.pathname.endsWith('/search-link'))return {}
+    if(url.pathname.includes('/trips/')){
+      const tripId=url.pathname.split('/').at(-1)
+      const [outbound,back]=cards.find(c=>c.tripId===tripId).legs
+      return {tripId,outbound,return:back,fares:Array.from({length:6},(_,i)=>({price:{total:6000+i},providerName:'Agent '+i}))}
+    }
+    return {searchId:'search',currencyCode:'INR',metadata:{snapshotTripCount:15,snapshotFareCount:90},
+      results:[{...cards[0],price:{total:5,scope:'per_person'}},...cards.slice().reverse(),cards[0]]}
+  })
+  const {quotes}=await mock.flights()
+  assert.equal(mock.calls.filter(c=>c.method==='POST').length,1)
+  assert.equal(mock.calls.filter(c=>c.url.pathname.includes('/trips/')).length,12)
+  assert.equal(quotes.filter(q=>!q.partial).length,72)
+  assert.equal(quotes.filter(q=>q.partial).length,3)
+  assert.equal(quotes[0].legs[0].departure,trip.start+'T01:00')
+  mock.calls.length=0
+  await mock.flights({...trip,scan:true})
+  assert.equal(mock.calls.filter(c=>c.url.pathname.includes('/trips/')).length,1)
+  assert(!mock.calls.some(c=>c.url.pathname.endsWith('/search-link')))
+})
+
+test('Wego creation meters report capacity, hide headers and pause only future searches after the last accepted create',async()=>{
+  const headers={
+    'RateLimit-Policy':'"user";q=300;w=60, "createFlightSearch";q=10;w=60, "createFlightSearch-hour";q=100;w=3600',
+    'RateLimit':'"user";r=299;t=51, "createFlightSearch";r=8;t=51, "createFlightSearch-hour";r=97;t=3000',
+    'X-Private':key
+  }
+  const mock=fixture({WEGO_ACCESS_TOKEN:key},({method})=>method==='POST' ?
+    Response.json({searchId:'search',siteCode:'IN'},{headers}) :
+    {searchId:'search',currencyCode:'INR',metadata:{snapshotTripCount:1,snapshotFareCount:1},
+      results:[{legs:wegoRoute(),price:{total:5000}}]})
+  const input={...trip,scan:true}
+  const first=await mock.flights(input)
+  assert.equal(first.wegoWaitMs,0)
+  assert(!JSON.stringify(first).includes(key))
+  headers.RateLimit='"user";r=290;t=51, "createFlightSearch";r=0;t=15, "createFlightSearch-hour";t=120;r=0'
+  const last=await mock.flights(input)
+  assert.equal(last.quotes.length,1)
+  assert.equal(last.wegoWaitMs,120000)
+  const count=mock.calls.length
+  const held=await mock.flights(input)
+  assert.equal(mock.calls.length,count)
+  assert.equal(held.wegoWaitMs,120000)
+  assert.equal(held.sources.find(s=>s.id==='wego').status,'error')
+  const multi=await mock.flights({...input,tripType:'multi',secondOrigin:'KUL',secondDestination:'DXB'})
+  assert(!('wegoWaitMs' in multi))
+})
+
+test('Wego 429 reports the longer of the exhausted window and Retry-After, with no retry or cross-session cooldown',async()=>{
+  const input={...trip,scan:true}
+  for(const [headers,expected] of [
+    [{'Retry-After':'99',RateLimit:'"createFlightSearch";r=0;t=17'},99000],
+    [{RateLimit:'"createFlightSearch";r=0;t=17'},17000],
+    [{'RateLimit-Policy':'"createFlightSearch-hour";q=100;w=3600',RateLimit:'"createFlightSearch-hour";r=0'},3600000],
+    [{'Retry-After':'999999'},86400000],
+    [{RateLimit:'"createFlightSearch";r=0;t=invalid'},60000]
+  ]){
+    const mock=fixture({WEGO_ACCESS_TOKEN:key},()=>new Response(key,{status:429,headers}))
+    for(let i=0;i<2;i++){
+      const result=await mock.flights(input)
+      const source=result.sources.find(s=>s.id==='wego')
+      assert.equal(source.status,'error')
+      assert.match(source.note,/limit/)
+      assert.equal(result.wegoWaitMs,expected)
+      assert(!JSON.stringify(result).includes(key))
+    }
+    assert.equal(mock.calls.length,1)
+  }
+})
+
+test('unrelated or missing headers omit the Wego hint and planner responses keep their existing shape', async()=>{
+  const mock=fixture({WEGO_ACCESS_TOKEN:key},()=>Response.json({searchId:'search'},{
+    headers:{RateLimit:'"user";r=2;t=1, "createHotelSearch";r=0;t=59, "createFlightSearch";r=-1;t=5'}
+  }))
+  assert(!('wegoWaitMs' in (await mock.flights())))
+  const regular=fixture({WEGO_ACCESS_TOKEN:key},()=>Response.json({searchId:'search'},{
+    headers:{RateLimit:'"createFlightSearch";r=3;t=20'}
+  }))
+  assert(!('wegoWaitMs' in (await regular.search())))
 })

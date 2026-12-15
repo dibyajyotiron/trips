@@ -5,7 +5,7 @@ import {createRoot} from 'react-dom/client'
 import {OpenAiLogo,BookmarkSimple,SlidersHorizontal,Compass,ArrowRight,Check,X,SignOut,ArrowLeft,CaretDown,Info,Trash,ArrowsClockwise,IdentificationCard as Passport,PlugsConnected,Scales} from '@phosphor-icons/react'
 import Globe from './globe.jsx'
 import {airports,gateways} from './gateways.mjs'
-import {api,planUsageURL,read,save,authorize,authErrors,detail,defaults,restoreProfile,today,shift,range,costs,validate,keyFor,links} from './planner.mjs'
+import {api,planUsageURL,read,save,authorize,authErrors,detail,defaults,marketPatch,restoreProfile,today,shift,range,costs,validate,keyFor,links} from './planner.mjs'
 import {Sheet,Picker,Profile,Logo,Form,Connections,Details,Cards,Compare,Link} from './extras.jsx'
 import {Dates} from './dates.jsx'
 import {Brief,Gallery,Cover,ResearchToggle} from './discovery.jsx'
@@ -16,12 +16,15 @@ import {jobKey,combineTrip,researchBody} from './journey.mjs'
 import './style.css'
 import './voyage.css'
 import './reader.css'
+import {FlightExplorer} from './flight-explorer.jsx'
+import {flightDraft,createFlightScans,airportFor} from './fare-search.mjs'
+import {UpdateButton} from './update.jsx'
 import {countryIdentity,shortlistSelection} from './map-countries.mjs'
 import {previousPicks, rememberPicks, forgetPicks, withoutContext, restoreSaved} from './search-history.mjs'
 
 const find=id=>airports.find(a=>a.id===id)
 const recordKey=auth=>auth?.activeId||'local'
-const preferenceFields=['origin','originName','adults','currency','market','style','pace','interests','avoid','weather','passport','residence','usePersonalContext','personalContext']
+const preferenceFields=['origin','originName','adults','currency','market','marketOverride','style','pace','interests','avoid','weather','passport','residence','usePersonalContext','personalContext']
 const preferences=q=>Object.fromEntries(preferenceFields.map(k=>[k,q[k]]))
 const nativeApp=()=>navigator.userAgent.includes('TripsDesktop/')
 function openLoginTab(){
@@ -41,16 +44,22 @@ function Main(){
  const [user,setUser]=useState(null),[suppliers,setSuppliers]=useState([]),[message,setMessage]=useState(''),[busy,setBusy]=useState(''),[login,setLogin]=useState(false)
  const [wego,setWego]=useState(false),[wegoExpiry,setWegoExpiry]=useState(null)
  const [modal,setModal]=useState(''),[full,setFull]=useState(false)
- const [saved,setSaved]=useState([]),[isSavedView,toggleSaved]=useState(false)
- const showingSaved=useRef(false),savedOwners=useRef(new Map()),scroll=useRef(new Map())
- const setSavedView=value=>{showingSaved.current=value;toggleSaved(value)}
+ const [saved,setSaved]=useState([]),[view,setView]=useState('explore')
+ const isSavedView=view==='saved',inFlights=view==='flights'
+ const [scans]=useState(()=>createFlightScans())
+ const flightRows=useSyncExternalStore(scans.subscribe,scans.snapshot)
+ const [flight,setFlight]=useState(null)
+ const lastFlightPlanner=useRef('')
+ const scanning=flightRows.some(row=>row.busy)
+ const awayFromPlanner=useRef(false),savedOwners=useRef(new Map()),scroll=useRef(new Map())
+ const setSavedView=value=>{awayFromPlanner.current=value;setView(value?'saved':'explore')}
  const [seen,setSeen]=useState([])
  const forget=()=>{forgetPicks(storage,recordKey(identity.current));setSeen([])}
  const [spotlight,setSpotlight]=useState(null),[auto,setAutoState]=useState(true)
  const activeTask=active&&jobs.find(job=>job.scope===work.id&&job.target===keyFor(active,q))
  const task=activeTask||jobs.find(job=>job.scope===work.id)
  const clearHistory=(query=defaults())=>{
-   searches.reset(query);checks.stop();savedOwners.current.clear();scroll.current.clear();setSpotlight(null);setSavedView(false)
+   searches.reset(query);checks.stop();scans.clear();setFlight(null);savedOwners.current.clear();scroll.current.clear();setSpotlight(null);setSavedView(false)
  }
  const setAuto=value=>{
   if(!value)checks.stop()
@@ -88,13 +97,13 @@ function Main(){
  }
  const cancel=()=>{action.current?.abort();action.current=null;setBusy('')}
  const rememberScroll=()=>{
-  if(!showingSaved.current)scroll.current.set(searches.snapshot().current.id,{panel:panel.current?.scrollTop||0,page:window.scrollY||0})
+  if(!awayFromPlanner.current)scroll.current.set(searches.snapshot().current.id,{panel:panel.current?.scrollTop||0,page:window.scrollY||0})
  }
  useLayoutEffect(()=>{
-  const pos=!isSavedView&&scroll.current.get(work.id)
+  const pos=view==='explore'&&scroll.current.get(work.id)
   if(panel.current)panel.current.scrollTop=pos?.panel||0
   if(window.innerWidth<821)window.scrollTo?.(0,pos?.page||0)
- },[work.id,isSavedView])
+ },[work.id,view])
  const leave=()=>{
   rememberScroll();setSavedView(false);setSpotlight(null);setFull(false);setMessage('');close()
  }
@@ -112,7 +121,7 @@ function Main(){
  }
  const reset=()=>{startSearch(q);goTop()}
  const change=next=>{
-   const query={...q,...next,...(next.start&&!next.end&&next.start>=q.end&&next.start.slice(0,4)!=='9999'?{end:shift(next.start,7)}:{})}
+   const query={...q,...next,...(next.origin?marketPatch(next.origin,next.marketOverride??q.marketOverride):{}),...(next.start&&!next.end&&next.start>=q.end&&next.start.slice(0,4)!=='9999'?{end:shift(next.start,7)}:{})}
    setMessage('')
    // Fork at the first edit. The running request keeps its exact dates,
    // profile and selection, even if its result arrives during the edit.
@@ -216,7 +225,8 @@ function Main(){
        const ready=await loadFeeds()
        if(c.signal.aborted)return
        finish(c)
-       if(active&&ready)await prices(active,q,true)
+       if(inFlights)setMessage('Wego connected. Compare fares when ready.')
+       else if(active&&ready)await prices(active,q,true)
        else setMessage('Wego connected. Choose a country to check flights and hotels.')
        return
      }
@@ -265,6 +275,9 @@ function Main(){
    if(flow&&flow.expires>Date.now()){
     const restored=flow.mode||flow.edited?flow.q:restoreProfile(a)
     setCurrent({listArea:flow.listArea||'',q:flow.d||flow.results?.length?flow.q:restored,pick:flow.pick||'',results:flow.results||[],active:flow.d||null})
+   }
+   if(flow?.flight&&flow.expires>Date.now()&&result.status!=='failed'&&result.status!=='cancelled'){
+    setFlight(flow.flight);awayFromPlanner.current=true;setView('flights')
    }
    if(result.status==='failed'||result.status==='cancelled'){
     setMessage(authErrors[result.reason]||authErrors[result.status]);return
@@ -353,7 +366,7 @@ function Main(){
   const label=({entry:'Checking entry for '+d?.name,itinerary:'Planning days in '+d?.name,country:'Comparing cities in '+area,discover:append?'Finding new countries':'Planning routes from '+query.origin})[mode]
   const title=mode==='discover'?'Anywhere':mode==='country'?area:row.title||d?.name
   searches.patch(scope,{title,failure:null,notice:''})
-  const show=()=>searches.snapshot().current.id===scope&&!showingSaved.current
+  const show=()=>searches.snapshot().current.id===scope&&!awayFromPlanner.current
   searches.enqueue({
    scope,key,target,label,body,
    request:signal=>api('/api/research',body,signal),
@@ -411,7 +424,7 @@ function Main(){
    }else if(a.desktop&&a.pending)poll()
    else clearIntent()
   }).catch(e=>setMessage(e.message))
-  return()=>{loginId.current++;action.current?.abort();searches.reset(defaults())}
+  return()=>{loginId.current++;action.current?.abort();searches.reset(defaults());scans.clear()}
  },[])
  useEffect(()=>{
    if(!wegoExpiry)return
@@ -430,12 +443,23 @@ function Main(){
     if(res.revoked===false)setMessage('Signed out locally. Check permissions in ChatGPT settings to revoke access there.')
   }catch(e){setMessage(e.message)}
  }
+ const openFlights=(seed=null)=>{
+  if(inFlights&&!seed){close();return}
+  rememberScroll()
+  const fromPlanner=[q.origin,q.adults,q.currency,q.marketOverride,q.start,q.end].join('|')
+  if(!flight||seed||fromPlanner!==lastFlightPlanner.current){
+   lastFlightPlanner.current=fromPlanner
+   const source=seed||active
+   setFlight(flightDraft(q,source&&airportFor(source.id)?source:null))
+  }
+  awayFromPlanner.current=true;setView('flights');setFull(false);setMessage('');close()
+ }
  const openSaved=()=>{
   if(isSavedView)return
   rememberScroll();setSavedView(true);setFull(false);setMessage('');close()
  }
  const explore=()=>{
-  if(work.fromSaved){
+  if(!inFlights&&work.fromSaved){
    const source=searches.row(work.fromSaved)
    if(source){focus(source);return}
   }
@@ -456,15 +480,18 @@ function Main(){
  const titles={activity:'Search history',copy:'Copy trip',dates:'When are you going?',brief:'Your travel brief',gallery:active?.name,profile:'Travel preferences',origin:'Flying from',country:'Explore the world',providers:'Price connections',account:'Your account',compare:'Compare trips',info:'About Trips'}
  return <main className={full?'expanded':''}>
   <header>
-   <button className="brand" onClick={isSavedView||work.fromSaved?explore:reset}><Logo/>Trips</button>
-   <nav><button aria-pressed={!isSavedView} onClick={explore}>Explore</button><button aria-pressed={isSavedView} onClick={openSaved}>Saved{saved.length>0&&<span>{saved.length}</span>}</button>
-   {compareItems.length>=2&&<button onClick={()=>setModal('compare')}>Compare</button>}</nav>
+   <button className="brand" onClick={inFlights||isSavedView||work.fromSaved?explore:reset}><Logo/>Trips</button>
+   <nav><button aria-pressed={view==='explore'} onClick={explore}>Explore</button><button aria-pressed={isSavedView} onClick={openSaved}>Saved{saved.length>0&&<span>{saved.length}</span>}</button>
+   <button className="navFlights" aria-pressed={inFlights} onClick={()=>openFlights()}>Flights{scanning&&<i aria-label="Scanning flight prices"/>}</button>
+   {!inFlights&&compareItems.length>=2&&<button onClick={()=>setModal('compare')}>Compare</button>}</nav>
    <div className="right">
     <ActivityButton history={historyState} checks={checks} open={()=>setModal('activity')}/>
     <button className="circle prefsButton" aria-label="Travel preferences" title="Travel preferences" onClick={()=>setModal('profile')}><SlidersHorizontal/></button>
     <button className="login" disabled={login||!!busy} onClick={()=>user?.signedIn?setModal('account'):connect()}><OpenAiLogo/><span>{login?'Signing in…':user?.signedIn?user.name||'My account':'Sign in with ChatGPT'}</span>{user?.signedIn&&<CaretDown/>}</button>
    </div>
   </header>
+  {inFlights?<FlightExplorer draft={flight} setDraft={setFlight} {...{scans,suppliers,connectWego,full,setFull}} rows={flightRows}
+   open={setModal} canResearch={!!user?.planEnabled} login={()=>connect({q,pick,d:active,flight})}/>:
   <div className={"body"+(active||results.length||isSavedView?" reading":"")}>
   <div className="panel" ref={panel}>
    <div className="inner">
@@ -486,7 +513,7 @@ function Main(){
     {saved.length>1&&<small>Compare saved trips with the same origin, party size, currency, market and entry profile.</small>}
     {savedCompare.length>1&&<button className="secondary" onClick={()=>setModal('compare')}><Scales/>Compare saved trips</button>}
     </section>
-   :active?<Details onConnect={connectWego} key={work.id+'-'+active.id} q={q} d={active} back={backToList} {...{auto,setAuto,status}}
+   :active?<Details exploreFlights={()=>openFlights(active)} onConnect={connectWego} key={work.id+'-'+active.id} q={q} d={active} back={backToList} {...{auto,setAuto,status}}
     initialTab={work.tabs.get(keyFor(active,q))} onTab={name=>setCurrent({tabs:new Map(work.tabs).set(keyFor(active,q),name)})}
     fromSaved={!!work.fromSaved} busy={!!activeTask?.target} stop={()=>checks.stop(jobKey(active,q))}
  {...{keep,isKept,update,online}} open={setModal} refresh={()=>prices(active)} run={mode=>run(mode)} options={active.atlas&&group(active.atlas)} switchTo={p=>country(active.atlas,p)} broader={active.atlas||pick?()=>run('country',q,active,active.atlas||pick):null} canPlan={user?.planEnabled} hasList={!!results.length}/>
@@ -499,8 +526,8 @@ function Main(){
    </div>
   </div>
   <Globe spotlight={spotlight} researching={!!checks.working||!!task&&task===jobs[0]} {...{origin,active,full,country,choose,showCost}} selected={pick} results={list} onFull={()=>setFull(!full)} onSearch={()=>setModal('country')}/>
-  </div>
-  <footer><button onClick={()=>setModal('providers')}><PlugsConnected/>{online?connections+(connections===1?' price connection':' price connections'):'Price connections'}</button>
+  </div>}
+  <footer><button onClick={()=>setModal('providers')}><PlugsConnected/>{online?connections+(connections===1?' price connection':' price connections'):'Price connections'}</button><UpdateButton/>
   {checks.working&&checks.working!==active?.name&&<span className="backgroundLabel" role="status"><i/>Researching {checks.working}</span>}
   <button className="aboutTrips" onClick={()=>setModal('info')}><Info/>About Trips</button></footer>
   {!!message&&<div className="toast" role="alert"><span>{message}</span>{user?.signedIn&&!user.planEnabled&&<button className="textLink" onClick={()=>connect()}>Allow access</button>}<button aria-label="Dismiss" onClick={()=>setMessage('')}><X/></button></div>}
@@ -517,7 +544,11 @@ function Main(){
     const issue=validate({...defaults(),passport:data.passport,residence:data.residence})
     if(issue){close();setMessage(issue);return}
     persist(user,data);close()
+    if(inFlights)setFlight(f=>({...f,marketOverride:data.marketOverride||''}))
     if(JSON.stringify(preferences(data))===JSON.stringify(preferences(q)))return
+    if(JSON.stringify(preferences(data))===JSON.stringify(preferences({...q,marketOverride:data.marketOverride}))){
+      setQ(data);return
+    }
     // Disabling personal context must also retire queued requests that still
     // contain it. Opening an older exploration must not re-enable sharing.
     if(data.usePersonalContext!==q.usePersonalContext||data.personalContext!==q.personalContext){

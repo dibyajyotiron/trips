@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {costs,detail,eligibleFlightQuote,links,tripText} from './planner.mjs'
+import {costs,detail,eligibleFlightQuote,keyFor,links,marketPatch,restoreProfile,tripText} from './planner.mjs'
+import {storage} from './storage.mjs'
 
 const q={origin:'DXB',originName:'Dubai',market:'AE',currency:'AED',adults:2}
 const d={id:'HAN',name:'Hanoi',country:'Vietnam',start:'2027-02-01',end:'2027-03-01'}
@@ -11,6 +12,34 @@ const multi={...d,route:{returnAirport:'SGN',bases:[
  {name:'Da Nang',start:'2027-02-08',end:'2027-02-18',nights:10},
  {name:'Ho Chi Minh City',start:'2027-02-18',end:d.end,nights:11}
 ]}}
+
+test('departure follows the airport unless a market was explicitly pinned, keeping saved fares separate',()=>{
+ const airport={...q,market:undefined}
+ assert.deepEqual(marketPatch('CCU'),{market:'IN',marketOverride:''})
+ assert.deepEqual(marketPatch('DXB','invalid'),{market:'AE',marketOverride:''})
+ const pinned=marketPatch('DXB','AE')
+ assert.deepEqual(marketPatch('CCU',pinned.marketOverride),{market:'AE',marketOverride:'AE'})
+ assert.equal(detail(d,airport).market,'AE')
+ assert.equal(keyFor(d,airport),keyFor(d,q))
+ const bookmark={...q,market:'IN'}
+ assert.notEqual(keyFor(d,bookmark),keyFor(d,airport))
+ assert.equal(detail(d,bookmark).market,'IN')
+ assert.ok(eligibleFlightQuote({...roundTrip,market:'IN'},d,bookmark))
+ assert.ok(!eligibleFlightQuote({...roundTrip,market:'IN'},d,airport))
+})
+
+test('a legacy fixed default no longer pins a profile to India, while explicit overrides survive restoration',()=>{
+ const activeId='f67145f6-3da4-4b78-9387-cedbf4f56d35'
+ const prefs=value=>storage.setItem('trips.v3.prefs.'+activeId,JSON.stringify(value))
+ prefs({...q,market:'IN',passport:'Canada',residence:'Spain'})
+ const restored=restoreProfile({activeId})
+ assert.equal(restored.market,'AE')
+ assert.equal(restored.marketOverride,'')
+ prefs({...restored,...marketPatch('DXB','IN')})
+ const manual=restoreProfile({activeId})
+ assert.equal(manual.marketOverride,'IN')
+ assert.equal(manual.market,'IN')
+})
 test('use a matching supplier group return over a cheaper web reference or incomplete rate',()=>{
  const web={...roundTrip,sourceType:'web',total:1400}
  const wrong=[{legs:undefined},{partial:true},{subtotal:true},{oneWay:true},{adults:1},{currency:'USD'},{expiresAt:'2005-01-01'},{market:'IN'},
