@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key><string>en</string>
+    <key>CFBundleDisplayName</key><string>Trips</string>
+    <key>CFBundleName</key><string>Trips</string>
+    <key>CFBundleExecutable</key><string>Trips</string>
+    <key>CFBundleIdentifier</key><string>local.trips.explorer</string>
+    <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleIconFile</key><string>Trips.icns</string>
+    <key>CFBundleShortVersionString</key><string>2.3.0</string>
+    <key>CFBundleVersion</key><string>9</string>
+    <key>SUFeedURL</key><string>https://github.com/dibyajyotiron/trips/releases/latest/download/appcast.xml</string>
+    <key>SUPublicEDKey</key><string>AYLsK50EKVcavG8w882lHTjCcQCWju1wP3LPfejcrm8=</string>
+    <key>SUVerifyUpdateBeforeExtraction</key><true/>
+    <key>SURequireSignedFeed</key><true/>
+    <key>SURequireFeedBundleIdentifier</key><true/>
+    <key>SUSignedFeedFailureExpirationInterval</key><integer>0</integer>
+    <key>SUAllowsKeyRotationBeforeExtraction</key><false/>
+    <key>SUAllowsPackageUpdates</key><false/>
+    <!-- Omit SUEnableAutomaticChecks so Sparkle asks before checking in the background. -->
+    <key>SUAllowsAutomaticUpdates</key><false/>
+    <key>SUAutomaticallyUpdate</key><false/>
+    <key>SUEnableSystemProfiling</key><false/>
+    <key>SUSendProfileInfo</key><false/>
+    <key>SUEnableJavaScript</key><false/>
+    <key>LSMinimumSystemVersion</key><string>14.0</string>
+    <key>LSApplicationCategoryType</key><string>public.app-category.travel</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSPrincipalClass</key><string>NSApplication</string>
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsLocalNetworking</key><true/>
+        <key>NSExceptionDomains</key>
+        <dict>
+            <key>127.0.0.1</key>
+            <dict><key>NSExceptionAllowsInsecureHTTPLoads</key><true/></dict>
+        </dict>
+    </dict>
+</dict>
+</plist>

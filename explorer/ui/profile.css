@@ -1,0 +1,215 @@
+dialog:has(.profile.tripProfile) {
+  --profile-pad: clamp(20px, 2.2vw, 30px);
+  --profile-ink: #f5f3ee;
+  --profile-accent: #f1ca8d;
+  --profile-bg: #141820;
+  width: min(974px, 94vw);
+  max-height: 92dvh;
+  background: radial-gradient(ellipse at 20% 0%, #2027316b, transparent 55%), var(--profile-bg);
+  box-shadow: 0 28px 100px #000a,inset 0 1px #ffffff08;
+  color: var(--profile-ink);
+  overscroll-behavior: contain;
+  scroll-padding-block: 20px 100px;
+}
+dialog:has(.profile.tripProfile) article {padding: 0}
+dialog:has(.profile.tripProfile) .sheetTitle {
+  margin: 0;
+  padding: 21px var(--profile-pad);
+  border-bottom: 1px solid var(--line);
+}
+.profile.tripProfile {gap: 0}
+.tripProfile .profileBody {
+  display: grid;
+  grid-template-columns: minmax(0, 35fr) minmax(0, 54fr);
+  gap: var(--profile-pad);
+  padding: 23px var(--profile-pad) 26px;
+}
+.tripProfile h3 {font-size: 18px; line-height: 24px; letter-spacing: -.032em; font-weight: 540}
+.tripProfile .profileHeading {display: flex; align-items: center; justify-content: space-between}
+.tripProfile .travelSetup,.tripProfile .interestEditor {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 15px;
+  min-width: 0;
+}
+.tripProfile .travelSetup {padding-right: var(--profile-pad); border-right: 1px solid var(--line)}
+.tripProfile .profileQuick {justify-content: start; align-self: start; text-align: left; line-height: 1.45}
+.tripProfile small {font-size: 12px; line-height: 1.5}
+.tripProfile .travelSetup>small {margin-top: -6px}
+.tripProfile .profileSelects {display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px 10px}
+.tripProfile .profileSelects span {position: relative; display: block}
+.tripProfile .profileSelects select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 31px;
+  text-overflow: ellipsis;
+}
+.tripProfile .profileSelects svg {
+  pointer-events: none;
+  color: var(--soft);
+  position: absolute;
+  top: 50%;
+  right: 12px;
+  transform: translateY(-50%);
+  font-size: 14px;
+}
+.tripProfile :is(.countryEntry,.interestSearch) {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #ffffff07;
+  padding-left: 12px;
+  color: var(--soft);
+}
+.tripProfile :is(.countryEntry,.interestSearch) input {
+  flex: 1;
+  background: none;
+  padding: 0;
+  min-height: 42px;
+  border-radius: 0;
+  border: none;
+}
+.tripProfile :is(.countryEntry,.interestSearch):focus-within {border-color: #f1ca8d99}
+.tripProfile :is(.countryEntry,.interestSearch) button {height: 42px; width: 38px; flex-shrink: 0}
+.tripProfile :is(.countryEntry,.interestSearch) button svg {font-size: 15px}
+.tripProfile .countryCombo {position: relative; min-width: 0}
+.tripProfile .countryCombo label {margin-bottom: 7px}
+.tripProfile .countryCombo [role=alert] {margin-top: 5px; color: #ffb299}
+.tripProfile .countryEntry:has([aria-invalid=true]) {border-color: #ffb299}
+.tripProfile .countryEntry:has([aria-expanded=true]) button svg {transform: rotate(180deg)}
+.tripProfile .countryCode {
+  color: var(--profile-accent);
+  min-width: 22px;
+  font-weight: 620;
+  font-size: 11.5px;
+  letter-spacing: .04em;
+}
+.tripProfile .countryResults {
+  position: absolute;
+  top: calc(100% + 5px);
+  inset-inline: 0;
+  z-index: 4;
+  border-radius: 14px;
+  border: 1px solid #ffffff28;
+  background: #20252e;
+  box-shadow: 0 12px 38px #04060b8a;
+}
+.tripProfile .countryResults ul {
+  margin: 0;
+  padding: 5px;
+  max-height: min(30dvh,242px);
+  list-style: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #ffffff33 transparent;
+}
+.tripProfile .countryResults ul:empty {padding: 0}
+.tripProfile .countryResults small {padding: 13px}
+.tripProfile .countryResults li {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 10px;
+  min-height: 41px;
+  line-height: 1.35;
+  cursor: pointer;
+  border-radius: 9px;
+  touch-action: manipulation;
+}
+.tripProfile .countryResults li svg {font-size: 15px; color: var(--profile-accent); margin-left: auto}
+.tripProfile .countryResults li:hover {background: #ffffff0c}
+.tripProfile .countryResults li[aria-selected=true] {background: #f1ca8d1c; color: var(--profile-accent)}
+.tripProfile .interestSearch {padding-right: 13px}
+.tripProfile .interestSearch small {white-space: nowrap}
+.tripProfile .interestSearch button {width: 28px}
+.tripProfile .interestGrid {display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px}
+.tripProfile .interestGrid button {
+  min-height: 43px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 7px 10px;
+  gap: 9px;
+  font-size: 13px;
+  line-height: 1.3;
+  color: #e4e6ea;
+  text-align: left;
+  justify-content: start;
+  overflow-wrap: anywhere;
+}
+.tripProfile .interestGrid button svg {font-size: 19px; color: #b8c1cf; transition: color .16s}
+.tripProfile .interestGrid button:hover {border-color: #ffffff3a; background: #ffffff08}
+.tripProfile .interestGrid button[aria-pressed=true] {
+  background: linear-gradient(115deg,#f1ca8d20,#f1ca8d0a);
+  border-color: #f1ca8d8f;
+  color: var(--profile-accent);
+  font-weight: 510;
+}
+.tripProfile .interestGrid button[aria-pressed=true] svg,.tripProfile .interestGrid button:hover svg {color: var(--profile-accent)}
+.tripProfile .interestGrid button:disabled {cursor: not-allowed; opacity: .5}
+.tripProfile .profileActions {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  margin-top: auto;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 17px var(--profile-pad);
+  gap: 22px;
+  border-top: 1px solid var(--line);
+  background: var(--profile-bg);
+}
+.tripProfile .profilePrivacy {display: flex; align-items: start; gap: 10px; max-width: 65ch}
+.tripProfile .profilePrivacy svg {color: var(--soft); font-size: 16px}
+.tripProfile .profileBody>.profilePrivacy {display: none}
+.tripProfile .profileActions .primary {width: auto; min-height: 45px; font-size: 14px; border-radius: 14px; padding-inline: 22px}
+.tripProfile .profileActions .primary svg {font-size: 16px}
+@media(max-width: 920px) {
+  dialog:has(.profile.tripProfile) {width: min(630px,94vw)}
+  .tripProfile .profileBody {grid-template-columns: minmax(0,1fr)}
+  .tripProfile .travelSetup {
+    display: grid;
+    grid-template-columns: repeat(2,minmax(0,1fr));
+    padding: 0 0 var(--profile-pad);
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .tripProfile .travelSetup>:not(.countryCombo) {grid-column: 1/-1}
+  .tripProfile .profileSelects {grid-template-columns: repeat(4,minmax(0,1fr))}
+  .tripProfile .profileActions {gap: 15px}
+}
+@media(max-width: 600px) {
+  dialog:has(.profile.tripProfile) {--profile-pad: 17px}
+  dialog:has(.profile.tripProfile) .sheetTitle {padding-block: 15px}
+  dialog:has(.profile.tripProfile) .sheetTitle h2 {font-size: 24px}
+  .tripProfile .profileBody {padding-block: 17px}
+  .tripProfile .travelSetup {grid-template-columns: minmax(0,1fr)}
+  .tripProfile .profileSelects,.tripProfile .interestGrid {grid-template-columns: repeat(2,minmax(0,1fr))}
+  .tripProfile .interestGrid button {padding: 7px 9px; min-height: 45px; gap: 8px}
+  .tripProfile .profileActions {padding-block: 12px}
+  .tripProfile .profileActions>.profilePrivacy {display: none}
+  .tripProfile .profileActions .primary {width: 100%}
+  .tripProfile .profileBody>.profilePrivacy {display: flex}
+  .profile.tripProfile input,.profile.tripProfile select {font-size: 16px}
+}
+@media(max-width: 370px) {
+  .tripProfile .interestGrid button {font-size: 12px; gap: 6px; padding-inline: 7px}
+  .tripProfile .interestGrid button svg {font-size: 17px}
+  .tripProfile .interestSearch small {display: none}
+}
+.tripProfile .personal{grid-column:1/-1;padding-top:18px;border-top:1px solid var(--line);display:grid;gap:12px;min-width:0}
+.personal h3{display:flex;align-items:center;gap:8px}
+.tripProfile .personal p,.tripProfile .personal small{font-size:14px;color:#cdd4df;line-height:1.5}
+.personal .checkSwitch{font-size:15px;color:var(--ink)}
+.personal .checkSwitch i{width:33px;height:20px}
+.personal .checkSwitch i:after{width:16px;height:16px}
+.personal .checkSwitch[aria-checked=true] i:after{transform:translateX(13px)}
+.personal textarea{background:#090f1780;border:1px solid #4c5768;border-radius:12px;width:100%;font-size:15px;line-height:1.55;padding:12px 14px;resize:vertical}
+.personal textarea:focus{border-color:var(--gold)}
+.personal .textLink,.personal a,.personal summary{font-size:14px;color:var(--gold);justify-self:start}
+.personal details>p,.personal .inline{margin:10px 0}.personal .inline{flex-wrap:wrap}

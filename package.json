@@ -1,0 +1,16 @@
+{
+  "name": "trips-mac",
+  "private": true,
+  "version": "2.3.0",
+  "type": "module",
+  "engines": { "node": ">=22.13.0" },
+  "scripts": {
+    "start": "node explorer/server.mjs",
+    "explore": "node explorer/server.mjs",
+    "build:explore": "npm --prefix explorer/ui run build",
+    "test:explore": "node --test explorer/*.test.mjs",
+    "test": "npm run test:explore && node mac/tests/pipe.test.mjs && npm --prefix explorer/ui test",
+    "build:mac": "npm run build:explore && bash mac/build.sh",
+    "screenshots": "node scripts/showcase/render.mjs"
+  }
+}

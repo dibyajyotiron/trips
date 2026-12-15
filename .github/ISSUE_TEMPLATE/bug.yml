@@ -1,0 +1,28 @@
+name: Bug report
+description: Report a reproducible planning or display issue with fictional inputs
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please use made-up routes and dates. Never post travel documents, tokens, login URLs or personal screenshots.
+        For security issues use [private reporting](https://github.com/dibyajyotiron/trips/security/advisories/new).
+  - type: input
+    id: system
+    attributes:
+      label: Trips and macOS versions
+      placeholder: Trips 2.3.0 on macOS 15
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps using fictional trip details
+      description: Include how to reproduce the problem and what you expected to see.
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened
+    validations:
+      required: true

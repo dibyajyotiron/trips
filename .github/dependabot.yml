@@ -1,0 +1,12 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /explorer/ui
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
+    groups:
+      interface:
+        update-types:
+          - patch
+          - minor

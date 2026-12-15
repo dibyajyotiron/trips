@@ -1,0 +1,21 @@
+.tripPhoto{position:absolute;inset:0;overflow:hidden;background:#17242c;border-radius:inherit;color:white}
+.tripPhoto .photoScene,.tripPhoto .photoTerrain{position:absolute;inset:0;display:block;width:100%;height:100%;margin:0;object-fit:cover;pointer-events:none;user-select:none;-webkit-user-select:none}
+.tripPhoto .photoScene{opacity:0;transition:opacity .36s ease}
+.tripPhoto[data-loaded=yes] .photoScene{opacity:1}
+.photoTerrain{overflow:hidden;background:#1b3844;isolation:isolate;container-type:size}
+.photoTerrain:before{content:"";position:absolute;inset:0;background-image:linear-gradient(135deg,#0b172469,transparent 58%,#15212e84),var(--orbital-texture);background-repeat:no-repeat,repeat-x;background-position:center,calc(50% + (0.5 - var(--atlas-x))*max(840cqw,720cqh)) calc(50% + (0.5 - var(--atlas-y))*max(420cqw,360cqh));background-size:cover,max(840cqw,720cqh) auto;filter:saturate(.78) contrast(1.12)}
+.photoTerrain:after{content:"";position:absolute;inset:0;opacity:.24;background:repeating-radial-gradient(circle at center,transparent 0 calc(24cqh - 1px),#fff9 24cqh,transparent calc(24cqh + 1px)),linear-gradient(transparent 49.75%,#fff6 50%,transparent 50.25%),linear-gradient(90deg,transparent 49.9%,#fff6 50%,transparent 50.1%)}
+.photoTerrain i{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:10px;height:10px;border:2px solid white;border-radius:50%;background:#fdd799;box-shadow:0 0 0 6px #ffdfaa36,0 1px 7px #0914138a}
+.tripPhoto .photoCredit{position:absolute;bottom:9px;right:9px;margin:0;padding:0;z-index:3;pointer-events:auto;color:#fff;font-weight:450;border:0}
+.tripPhoto .photoCredit summary{display:grid;place-items:center;height:27px;width:27px;padding:0;border-radius:100%;background:#0d152a7d;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);list-style:none;color:inherit}
+.tripPhoto .photoCredit summary::-webkit-details-marker{display:none}
+.tripPhoto .photoCredit summary svg{height:15px;width:15px}
+.tripPhoto .photoCredit summary:hover,.tripPhoto .photoCredit[open] summary{background:#091221e6}
+.tripPhoto .photoCredit>span{position:absolute;bottom:calc(100% + 4px);right:0;width:max-content;max-width:min(208px,54vw);max-height:95px;overflow:auto;display:block;padding:9px 12px;background:#101721ed;border-radius:10px;font-size:11px;line-height:1.45;overflow-wrap:anywhere;text-align:left;box-shadow:0 8px 14px #0002}
+.tripPhoto .photoCredit small,.tripPhoto .photoCredit a,.tripPhoto .photoCredit b{font:inherit;color:inherit}
+.tripPhoto .photoCredit b{display:block}
+.tripPhoto .photoCredit small{opacity:.84}
+.tripPhoto .photoCredit a{display:inline;white-space:normal;text-decoration:underline;text-underline-offset:2px}
+.tripPhoto .photoCredit a svg{vertical-align:middle;margin-left:2px;font-size:12px}
+.tripPhoto .photoExample{position:absolute;left:10px;right:45px;bottom:9px;padding:6px 8px;color:white;font-size:11px;line-height:1.4;background:#071323ac;width:fit-content;max-width:calc(100% - 55px);border-radius:8px}
+@media (prefers-reduced-motion:reduce){.tripPhoto .photoScene{transition:none}}

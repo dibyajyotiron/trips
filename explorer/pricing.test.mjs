@@ -1,0 +1,127 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { withPrices } from './pricing.mjs'
+
+const year = new Date().getUTCFullYear() + 1
+const request = {
+  origin: 'CCU', originName: 'Kolkata', start: year + '-03-10', end: year + '-03-14', flex: 2,
+  adults: 3, currency: 'INR', passport: 'private', notes: 'private', interests: ['private']
+}
+const destination = {
+  id: 'BKK', name: 'Bangkok', country: 'Thailand', lat: 13.75, lng: 100.51,
+  start: year + '-03-12', end: year + '-03-16', why: 'Explanation', quotes: [],
+  costs: { hotel: { estimated: true, total: 6000 } }, sources: [{ url: 'https://example.org' }]
+}
+const status = [{ id: 'wego', name: 'Wego', kind: 'hotel', status: 'ok' }]
+const connected = () => [{ id: 'wego', name: 'Wego', configured: true }]
+const quote = trip => ({
+  kind: 'hotel', provider: 'Wego', sourceType: 'supplier', title: 'Hotel', total: 6500, adults: trip.adults,
+  rooms: trip.rooms, nights: trip.nights, currency: trip.currency, start: trip.start, end: trip.end,
+  origin: trip.origin, destination: trip.destination, url: 'https://www.wego.com/hotels/123'
+})
+
+test('only validated destinations are priced, two at once and five at most, preserving rank and evidence', async () => {
+  const discovered = ['BKK', 'DPS', 'DEL', 'HKT', 'DXB', 'LHR'].map(id => ({ ...destination, id }))
+  const input = { mode: 'discover', destinations: discovered, sources: destination.sources }
+  const calls = []
+  let concurrent = 0, peak = 0, researchCalls = 0
+  const run = withPrices(async () => { researchCalls++; return input }, async trip => {
+    calls.push(trip)
+    concurrent++
+    peak = Math.max(peak, concurrent)
+    await new Promise(resolve => setImmediate(resolve))
+    concurrent--
+    return { quotes: [quote(trip)], sources: status }
+  }, connected)
+  const result = await run({}, request)
+  assert.equal(researchCalls, 1)
+  assert.equal(calls.length, 5)
+  assert.equal(peak, 2)
+  assert.equal(calls[0].rooms, 2)
+  assert.equal(calls[0].nights, 4)
+  assert.equal(calls[0].start, destination.start)
+  assert.equal(calls[0].end, destination.end)
+  assert(!JSON.stringify(calls).includes('private'))
+  assert.deepEqual(result.destinations.map(x => x.id), discovered.slice(0, 5).map(x => x.id))
+  for (const d of result.destinations) {
+    assert.equal(d.quotes[0].destination, d.id)
+    assert.equal(d.costs.hotel.estimated, true)
+    assert.deepEqual(d.sourcesStatus, status)
+    assert.deepEqual(d.sources, destination.sources)
+    assert.equal(d.links.length, 5)
+  }
+  assert.deepEqual(result.sources, input.sources)
+  assert.deepEqual(input.destinations[0].quotes, [])
+})
+
+test('country and itinerary skip supplier calls when appropriate, validation errors never trigger prices', async () => {
+  let calls = 0
+  const noCall = async () => { calls++ }
+  const input = { destinations: [destination], sources: destination.sources }
+  const run = withPrices(async () => input, noCall, () => [{ id: 'wego', configured: false }])
+  const country = await run({}, { ...request, mode: 'country', country: 'Thailand' })
+  assert.equal(country.destinations[0].sourcesStatus[0].status, 'unconfigured')
+  assert.equal(country.destinations[0].links.length, 5)
+  assert.equal(await run({}, { ...request, mode: 'itinerary' }), input)
+  await assert.rejects(withPrices(async () => { throw Error('Research failed') }, noCall, connected)({}, request))
+  assert.equal(calls, 0)
+})
+
+test('out-of-window dates, malformed locations and duplicate gateway IDs do not trigger extra requests', async () => {
+  let calls = 0
+  const input = { destinations: [
+    { ...destination, id: 'HKT', start: year + '-03-13', end: year + '-03-17' },
+    { ...destination, id: 'DEL', end: year + '-03-18' },
+    { ...destination, id: 'DXB', name: 'https://test.invalid/' }, destination, destination
+  ] }
+  const run = withPrices(async () => input, async () => { calls++; throw Error('secret') }, connected)
+  const result = await run({}, { ...request, mode: 'country' })
+  assert.equal(calls, 1)
+  assert.deepEqual(result.destinations.map(x => x.sourcesStatus[0].status),
+    ['unavailable', 'unavailable', 'unavailable', 'error', 'unavailable'])
+  assert(!JSON.stringify(result).includes('secret'))
+  assert.equal(result.destinations[3].links.length, 5)
+  await run({}, { ...request, adults: 25 })
+  assert.equal(calls, 1)
+})
+
+test('selected prices keep web sources and merge only matching supplier offers once, with subtotals last', async () => {
+  const web = {
+    kind: 'flight', provider: 'Web', title: 'Round trip', total: 9000, currency: request.currency,
+    adults: 3, start: destination.start, end: destination.end, sourceType: 'web', url: 'https://example.org'
+  }
+  const run = withPrices(async () => ({ quotes: [web], sources: destination.sources }), async trip => {
+    const good = quote(trip)
+    return { quotes: [
+      good, good, { ...good, subtotal: true, total: 5000 }, { ...good, kind: 'food' }, { ...good, rooms: 1 },
+      { ...good, adults: 1 }, { ...good, nights: 2 }, { ...good, destination: 'HKT' },
+      { ...good, start: request.start }, { ...good, currency: 'USD' }
+    ], sources: status }
+  }, connected)
+  const result = await run({}, { ...request, mode: 'prices', destination })
+  assert.deepEqual(result.quotes.map(q => q.total), [9000, 6500, 5000])
+  assert.equal(result.sources, destination.sources)
+  assert.deepEqual(result.sourcesStatus, status)
+  assert.equal(result.links.length, 5)
+})
+
+test('cancelling research stops subsequent searches and preserves the abort reason', async () => {
+  let calls = 0
+  const controller = new AbortController()
+  const run = withPrices(async () => ({ destinations: [destination] }), async () => {
+    calls++
+    controller.abort()
+    throw Error('superseded')
+  }, connected)
+  await assert.rejects(run({}, request, controller.signal), { name: 'AbortError' })
+  assert.equal(calls, 1)
+})
+
+test('a destination guide with an independent price request never doubles supplier calls',async ()=>{
+ let calls=0
+ const response={sources:[],weather:'Sunny',quotes:[]}
+ const run=withPrices(async()=>response,async()=>{calls++;return {quotes:[],sources:[]}},()=>[{id:'google',configured:true}])
+ const res=await run({}, {...request,mode:'prices',destination,partnerCheck:'separate'})
+ assert.equal(calls,0)
+ assert.deepEqual(res,response)
+})

@@ -1,0 +1,556 @@
+import test from 'node:test'
+import {JSDOM,VirtualConsole} from 'jsdom'
+import {readFileSync} from 'node:fs'
+import assert from 'node:assert/strict'
+import {setTimeout as wait} from 'node:timers/promises'
+import {costs,defaults,links,validate,shift,range} from './planner.mjs'
+const files=name=>readFileSync(new URL('../../public/explore/'+name,import.meta.url),'utf8')
+const html=files('index.html').replace('<script src="/explore/trips.js"></script>',''),script=files('trips.js')
+const accountID='a3e8de90-5dfa-44f1-ac2e-72802eeac7ba'
+const iris={id:'CDG',name:'Paris',country:'France',lat:48.857,lng:2.352}
+const ref={title:'Travel office',url:'https://example.com/info'}
+const responseFor=q=>({destinations:[iris,{id:'SJU',name:'San Juan',country:'Puerto Rico',lat:18,lng:-66},{id:'LIS',name:'Lisbon',country:'Portugal',lat:38.7,lng:-9.1}].map(d=>({...d,start:q.start,end:q.end,why:'Fits the dates',tradeoff:'Change planes',sights:['Seine'],sources:[ref],quotes:[],costs:{food:{total:230,estimated:true,url:ref.url,note:'Both adults'}}}))})
+async function waitUntil(ready){
+ for(let i=0;i<200;i++){
+  if(ready())return
+  await wait(20)
+ }
+ assert.fail('Timed out waiting for '+ready.toString())
+}
+async function render(t,{connected=true,authorized=connected,provider=false,mobile=false,desktop=true,vault=async ({action})=>action==='load'?{}:true,prepare}={}){
+ let wego=false
+ const w=mobile?390:1280,h=mobile?360:760,errors=[],requests=[],forms=[],logs=new VirtualConsole()
+ logs.on('jsdomError',e=>{if(!e.message.includes('navigation'))errors.push(e)})
+ const dom=new JSDOM(html,{runScripts:'outside-only',pretendToBeVisual:true,url:'http://127.0.0.1:5173/',virtualConsole:logs})
+ t.after(()=>dom.window.close())
+ const win=dom.window,doc=win.document
+ if(desktop&&vault)win.webkit={messageHandlers:{tripsVault:{postMessage:vault}}}
+ if(desktop)Object.defineProperty(win.navigator,'userAgent',{value:'WebKit TripsDesktop/1.1'})
+ win.addEventListener('error',e=>errors.push(e.error))
+ Object.assign(win,{matchMedia:()=>({matches:true}),scrollTo(){},innerWidth:w,ResizeObserver:class{observe(){}disconnect(){}},fetch:async (url,init={})=>{
+   const value=typeof init.body==='string'?JSON.parse(init.body):init.body
+   requests.push([url,value])
+   if(url==='/auth/status')return Response.json({signedIn:connected,planEnabled:authorized,activeId:connected?accountID:null,desktop,accounts:[]})
+   if(url==='/auth/logout'){connected=authorized=false;return Response.json({revoked:true})}
+   if(url==='/auth/login')return Response.json({authorizeURL:'https://auth.openai.com/api/accounts/authorize?state=test'})
+   if(url==='/auth/desktop-result'){connected=authorized=true;return Response.json({status:'connected'})}
+   if(url==='/wego/login')return Response.json({authorizeURL:'https://auth.wego.com/user-auth/v2/users/oauth/authorize?state=test'})
+   if(url==='/wego/result'){wego=true;return Response.json({connected:true,pending:false})}
+   if(url==='/wego/logout'){wego=false;return Response.json({connected:false})}
+   if(url==='/api/providers')return Response.json({providers:[{id:'google',name:'Google',configured:provider},{id:'wego',name:'Wego',configured:wego}],wego:{connected:wego}})
+   if(url==='/api/quotes')return Response.json({quotes:[{id:'g',sourceType:'supplier',start:value.start,end:value.end,origin:value.origin,destination:value.destination,adults:value.adults,kind:'flight',total:840,currency:'AED',provider:'Google',checkedAt:new Date().toISOString(),url:ref.url}],sources:[],links:links({...iris,start:value.start,end:value.end},value)})
+   if(url==='/api/research'){
+    if(value.mode==='prices')return Response.json({sources:[ref],visa:'Check permit',weather:'Mild',transfers:'Airport rail',costs:{visa:{total:50,note:'Illustrative',estimated:true,url:ref.url}}})
+    if(value.mode==='itinerary')return Response.json({days:[{title:'Walk the river',activities:['Walk'],places:['Seine'],date:value.start,end:value.end}],sources:[ref]})
+    return Response.json(responseFor(value))
+   }
+   throw Error(url)
+ }})
+ const loginTab={opener:win,document:doc,close(){}}
+ win.open=()=>loginTab
+ win.HTMLFormElement.prototype.submit=function(){forms.push([this.getAttribute('action'),this.method]);connected=authorized=true}
+ win.HTMLElement.prototype.scrollTo=()=>{}
+ win.HTMLDialogElement.prototype.showModal=function(){this.open=true}
+ win.HTMLDialogElement.prototype.close=function(){this.open=false}
+ Object.defineProperty(win.HTMLElement.prototype,'clientWidth',{get:()=>w})
+ Object.defineProperty(win.HTMLElement.prototype,'clientHeight',{get:()=>h})
+ const noop=()=>{}
+ const ctx=new Proxy({getImageData:()=>({data:{}}),createRadialGradient:()=>({addColorStop:noop})},{get:(target,k)=>target[k]??noop})
+ win.HTMLCanvasElement.prototype.getContext=type=>type==='2d'?ctx:null
+ prepare?.(win)
+ win.eval(script)
+ const $=s=>doc.querySelector(s),all=s=>[...doc.querySelectorAll(s)]
+ const click=async sel=>{const el=typeof sel==='string'?$(sel):sel;assert.ok(el,String(sel)+' not found');el.click();await wait(32);assert.deepEqual(errors,[])}
+ const button=s=>all('button').find(b=>b.textContent.includes(s))
+ const input=async(el,v)=>{
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el),'value').set.call(el,v)
+  el.dispatchEvent(new win.Event(el.tagName==='SELECT'?'change':'input',{bubbles:true}));await wait(14)
+ }
+ await waitUntil(()=>requests.some(([url])=>url==='/auth/status')&&(!connected||$('.login')?.textContent.includes('My account')))
+ if(!connected)await wait(32)
+ assert.deepEqual(errors,[])
+ const chooseCountries=async(passport,residence)=>{
+  await input($('[name=passport]'),passport)
+  await click('[role=option]')
+  await input($('[name=residence]'),residence)
+  await click('[role=option]')
+ }
+ return {requests,forms,win,doc,$,all,click,input,button,loginTab,chooseCountries}
+}
+for(const mobile of [true,false])test('Map, profile, editable prices and saved trips '+(mobile?'mobile':'desktop'),async t=>{
+ const {$,click,input,all,button,requests}=await render(t,{mobile,connected:false})
+ assert.ok($('.searchForm'))
+ assert.equal(all('.candidate').length,0)
+ await click(button('Visa & preferences'))
+ const [pass,residence]=all('dialog input')
+ await input(pass,'India');await input(residence,'United Arab Emirates')
+ await click('dialog .primary')
+ assert.match($('.preference').textContent,/India passport/)
+ await click('.mapTop button')
+ await input($('.searchBox input'),'France')
+ await click('.listRow')
+ assert.equal($('h2').textContent,'Paris')
+ assert.equal($('.costBox strong').textContent,'Awaiting prices')
+ assert.equal(all('.offers .chips a').length,5)
+ assert.deepEqual(requests.map(([u])=>u).sort(),['/api/providers','/auth/status'])
+ await input($('.manual input'),'1120')
+ assert.match($('.costBox').textContent,/Partial total/)
+ await click('[aria-label="Save trip"]');await click(button('Saved'));await click('.saved button')
+ assert.equal($('.manual input').value,'1120')
+ await input($('.chooseCity'),'NCE');assert.equal($('h2').textContent,'Nice')
+ assert.equal($('.manual input').value,'')
+ assert.deepEqual(requests.map(([u])=>u).sort(),['/api/providers','/auth/status'])
+})
+test('Desktop handoff continues exactly one requested search and preserves flexible dates, profile and arbitrary AI picks',async t=>{
+ const {$,click,all,input,button,requests}=await render(t,{connected:false})
+ await click('.whenLine');await input($('input[aria-label="Flexible days"]'),'7');await click(button('Apply dates'))
+ await input($('#wish'),'Prefer art and music')
+ await click('.searchForm .primary')
+ assert.equal(all('.candidate').length,3)
+ const actions=requests.filter(r=>r[0]==='/api/research')
+ assert.equal(actions.length,1);assert.equal(actions[0][1].mode,'discover')
+ assert.equal(actions[0][1].flex,7);assert.equal(actions[0][1].notes,'Prefer art and music')
+ await click($('.panel .stack .between .textLink:last-child'));assert.ok($('table').textContent.includes('San Juan'))
+ await click('dialog .circle');await click('.cardBody')
+ assert.equal($('h2').textContent,'Paris')
+ await click(button('Research prices'));await click(button('Travel guide'))
+ assert.match($('.panel').textContent,/Airport rail/)
+ await click(button('Itinerary'));await click(button('Create itinerary'))
+ assert.match($('.panel').textContent,/Walk the river/)
+ await click('.login');await click(button('Sign out'));assert.ok($('.searchForm'))
+})
+test('Desktop sign-in alone does not start research. Map prices send no preferences.',async t=>{
+ const {click,requests,$,input}=await render(t,{connected:false,provider:true})
+ await click('.login');assert.ok(!requests.some(r=>r[0]==='/api/research'))
+ await click('.mapTop button');await input($('.searchBox input'),'France');await click('.listRow')
+ assert.match($('.costBox strong').textContent,/840/)
+ const request=requests.find(r=>r[0]==='/api/quotes')[1]
+ assert.equal(request.destination,'CDG');assert.equal(request.rooms,1);assert.ok(!('passport' in request||'notes' in request||'residence' in request))
+})
+test('Browser sign-in keeps the draft in the original tab and requires review before research',async t=>{
+ const {click,forms,$,input,win,requests,loginTab,button}=await render(t,{connected:false,desktop:false})
+ await input($('#wish'),'Morning markets')
+ await click('.searchForm .primary')
+ assert.equal(loginTab.opener,null)
+ assert.deepEqual(forms,[['http://127.0.0.1:5173/auth/login','post']])
+ assert.equal(win.sessionStorage.length,0)
+ await wait(1400)
+ assert.match($('.toast').textContent,/Review your trip/)
+ assert.equal($('#wish').value,'Morning markets')
+ assert.ok(!requests.some(([url])=>url==='/api/research'))
+ await click(button('Find destinations'))
+ assert.equal(requests.find(([url])=>url==='/api/research')[1].notes,'Morning markets')
+ assert.equal(win.localStorage.length,0)
+})
+test('Wrong party, wrong dates, wrong currency and pre-tax rates cannot become totals',()=>{
+ const q=defaults(),d={...iris,start:q.start,end:q.end}
+ const offer={kind:'hotel',total:997,currency:q.currency,start:q.start,end:q.end,rooms:1,adults:2,origin:q.origin,destination:d.id}
+ d.quotes=[{subtotal:true},{rooms:2},{adults:1},{end:shift(q.end,1)},{currency:'USD'},{destination:'DXB'}].map(v=>({...offer,...v}))
+ assert.equal(costs(d,q).count,0)
+ d.quotes.push(offer);d.entered={visa:'0',transfer:'55',transit:'120',flight:'1200',food:'400'}
+ const c=costs(d,q);assert.ok(c.complete);assert.equal(c.total,2772)
+ assert.equal(validate(q),undefined);assert.ok(validate({...q,passport:'A123456789'}))
+})
+
+test('Wego can be connected from a selected country independently of ChatGPT',async t=>{
+ const {click,$,input,requests,button}=await render(t,{connected:false})
+ await click('.mapTop button');await input($('.searchBox input'),'France');await click('.listRow')
+ await click(button('Connect Wego'));await wait(1420)
+ assert.match($('.costBox strong').textContent,/840/)
+ assert.equal(requests.filter(r=>r[0]==='/api/quotes').length,1)
+ assert.equal(requests.filter(r=>['/auth/login','/api/research'].includes(r[0])).length,0)
+ await click('footer button');await click(button('Disconnect Wego'))
+ assert.ok(requests.some(r=>r[0]==='/wego/logout'))
+})
+
+test('a failed search keeps the form, can retry, and opening a different country keeps the shortlist',async t=>{
+ const {win,click,$,input,all,button,requests}=await render(t)
+ const original=win.fetch
+ const calls=[]
+ win.fetch=async (url,init)=>{
+  if(url==='/api/research'){
+   calls.push(JSON.parse(init.body))
+   if(calls.length===1)return Response.json({error:'Connection closed early.'},{status:502})
+  }
+  return original(url,init)
+ }
+ assert.equal($('#wish').value,'')
+ await input($('[aria-label="Total budget"]'),'20000')
+ await click('.whenLine');await input($('[aria-label="Flexible days"]'),'7');await click(button('Apply dates'))
+ await click('.searchForm .primary')
+ assert.match($('.researchFailure').textContent,/Connection closed early/)
+ assert.equal($('[aria-label="Total budget"]').value,'20000')
+ assert.equal(calls.length,1)
+ await click(button('Try again'))
+ assert.deepEqual(calls[1],calls[0])
+ assert.equal($('.researchFailure'),null)
+ assert.equal(all('.candidate').length,3)
+ await click('.mapTop button');await input($('.searchBox input'),'ALA');await click('.listRow')
+ assert.equal($('h2').textContent,'Almaty')
+ assert.equal($('.costRow'),null)
+ assert.equal(all('.offers .chips a').length,5)
+ await click(button('Shortlist'))
+ assert.equal(all('.candidate').length,3)
+ await click(button('Research again'))
+ assert.equal(calls.at(-1).mode,'discover')
+ assert.equal(requests.filter(([url])=>url==='/api/quotes').length,0)
+})
+
+test('passports refresh entry information without losing destination or manually entered flight',async t=>{
+ const {chooseCountries,win,click,$,input,button,requests}=await render(t)
+ await click(button('Browse destinations'))
+ await input($('.searchBox input'),'NCE');await click('.listRow')
+ assert.equal($('h2').textContent,'Nice')
+ await input($('.manual input'),'1500')
+ await click(button('Research prices'))
+ assert.match($('.costBox strong').textContent,/1,550/)
+ await click(button('Edit preferences'))
+ await chooseCountries('jpn','can')
+ await click('dialog .primary')
+ assert.equal($('h2').textContent,'Nice')
+ assert.equal($('.manual input').value,'1500')
+ assert.match($('.costBox strong').textContent,/1,500/)
+ assert.equal(win.sessionStorage.length,0)
+ assert.equal(win.localStorage.length,0)
+ await click(button('Research prices'))
+ const request=requests.filter(([url])=>url==='/api/research').at(-1)[1]
+ assert.equal(request.destination.id,'NCE')
+ assert.equal(request.passport,'Japan')
+ assert.equal(request.residence,'Canada')
+})
+
+test('date ranges show both years across New Year',()=>{
+ assert.equal(range({start:'2026-12-26',end:'2027-01-26'}),'26 Dec 2026 – 26 Jan 2027')
+ assert.equal(range({start:'2027-01-26',end:'2027-02-02'}),'26 Jan – 2 Feb 2027')
+})
+
+test('returning to a checked map destination keeps its research until preferences change',async t=>{
+ const {chooseCountries,click,$,input,button,requests}=await render(t)
+ const almaty=async()=>{await click('.mapTop button');await input($('.searchBox input'),'ALA');await click('.listRow')}
+ await click('.searchForm .primary')
+ await almaty()
+ await click(button('Research prices'))
+ assert.match($('.costBox strong').textContent,/50/)
+ await click(button('Shortlist'))
+ await almaty()
+ assert.match($('.costBox strong').textContent,/50/)
+ assert.equal(requests.filter(([url])=>url==='/api/research').length,2)
+ await click(button('Edit preferences'));await chooseCountries('jpn','can');await click('dialog .primary')
+ await click(button('Shortlist'));await almaty()
+ assert.doesNotMatch($('.costBox strong').textContent,/50/)
+})
+
+test('a partner quote survives a public price check for the same dates',async t=>{
+ const {click,$,input,button}=await render(t,{provider:true})
+ await click('.mapTop button');await input($('.searchBox input'),'ALA');await click('.listRow')
+ assert.match($('.costBox strong').textContent,/840/)
+ await click(button('Research prices'))
+ assert.match($('.costBox strong').textContent,/890/)
+ assert.match($('.offers').textContent,/Google/)
+})
+
+test('unpriced comparisons offer direct next steps and completed checks stop awaiting prices',async t=>{
+ const {win,click,$,button}=await render(t)
+ const orig=win.fetch
+ win.fetch=async(url,init)=>{
+  if(url!=='/api/research')return orig(url,init)
+  const q=JSON.parse(init.body)
+  if(q.mode==='prices')return Response.json({quotes:[],costs:{},sources:[ref],note:'No exact rates were available.'})
+  return Response.json({destinations:responseFor(q).destinations.map(d=>({...d,costs:{},weather:'Sunny'}))})
+ }
+ await click('.searchForm .primary');await click(button('Compare'))
+ assert.match($('table').textContent,/No prices verified/)
+ assert.match($('table').textContent,/Sunny/)
+ assert.doesNotMatch($('table').textContent,/Hotel stay/)
+ await click('table thead button')
+ await click(button('Research prices'))
+ assert.equal($('.costBox strong').textContent,'No verified total')
+ assert.match($('.costBox').textContent,/No exact rates/)
+})
+
+test('auto-check uses exact dates, skips quick fly-bys and cannot overwrite another city or new manual totals',async t=>{
+ const {win,click,$,input,button}=await render(t)
+ const orig=win.fetch, bodies=[]
+ let release
+ win.fetch=async(url,init)=>{
+  if(url!=='/api/research')return orig(url,init)
+  bodies.push(JSON.parse(init.body))
+  return new Promise(resolve=>{release=()=>resolve(Response.json({sources:[ref],quotes:[],weather:'Dry',costs:{food:{total:300,note:'Rate',estimated:true,url:ref.url}}}))})
+ }
+ const findCity=async code=>{await click('.mapTop button');await input($('.searchBox input'),code);await click('.listRow')}
+ await findCity('ALA');await findCity('NCE')
+ await input($('.manual input'),'420')
+ await wait(1350)
+ assert.equal(bodies.length,1);assert.equal(bodies[0].destination.id,'NCE')
+ assert.equal(bodies[0].flex,0);assert.ok(!('timing' in bodies[0]))
+ await findCity('BKK')
+ release();await wait(50)
+ assert.equal($('h2').textContent,'Bangkok')
+ await findCity('NCE')
+ assert.match($('.costBox strong').textContent,/720/)
+ await wait(1320)
+ assert.equal(bodies.length,1)
+})
+test('the map research switch persists and prevents an automatic plan request',async t=>{
+ const {click,input,$,requests}=await render(t)
+ await click('.checkSwitch')
+ assert.equal($('.checkSwitch').getAttribute('aria-checked'),'false')
+ await click('.mapTop button');await input($('.searchBox input'),'HKT');await click('.listRow')
+ await wait(1350)
+ assert.equal(requests.filter(([url])=>url==='/api/research').length,0)
+ assert.equal($('h2').textContent,'Phuket')
+})
+
+test('flexible departure brief, gallery and 3D handoff for the chosen destination',async t=>{
+ const {win,click,input,$,button,requests}=await render(t)
+ const messages=[]
+ win.webkit={messageHandlers:{tripsFlyover:{postMessage:p=>messages.push(p)}}}
+ await click('.whenLine');await click(button('Flexible'));await click('[aria-label="Longer stay"]')
+ await click(button('Apply dates'))
+ await click(button('Review AI brief'));assert.match($('.brief').textContent,/14 nights/)
+ await click(button('Start research'))
+ const body=requests.find(([url])=>url==='/api/research')[1]
+ assert.equal(body.timing.nights,14)
+ assert.equal(body.timing.unit,'weeks')
+ await click('.cardOpen')
+ await click('.mapLaunch')
+ assert.deepEqual({...messages[0]},{name:'Paris',country:'France',lat:iris.lat,lng:iris.lng})
+ await click('.heroType button')
+ await click('[aria-label="Next place"]')
+ assert.equal($('.scenicText h3').textContent,'France')
+ await click('.sheetTitle .circle')
+ await click(button('Research prices'))
+ const checked=requests.filter(([url])=>url==='/api/research').at(-1)[1]
+ assert.equal(checked.flex,0);assert.equal(checked.timing,undefined)
+})
+
+test('unit prices scale to occupancy and nights and clearing the entry restores the sourced amount',async t=>{
+ const {click,input,$,button}=await render(t,{provider:true,connected:false})
+ await click('.mapTop button');await input($('.searchBox input'),'ALA');await click('.listRow')
+ await input($('#manual-flight'),'1100')
+ await input($('[aria-label="Return flights unit"]'),'unit')
+ await input($('#manual-hotel'),'200')
+ await input($('[aria-label="Hotel stay unit"]'),'unit')
+ assert.match($('.costBox strong').textContent,/3,600/)
+ await input($('#manual-flight'),'')
+ assert.match($('.costBox strong').textContent,/2,240/)
+})
+
+test('shortlist remembers countries across a change of departure, excludes repeats on request and can reset',async t=>{
+ const {click,$,button,requests}=await render(t)
+ const calls=()=>requests.filter(([u])=>u==='/api/research').map(([,b])=>b)
+ await click(button('Find destinations'))
+ assert.equal(calls()[0].origin,'CCU')
+ await click(button('New countries'))
+ assert.equal(calls()[1].alternatives,true)
+ assert.equal(calls()[1].recentDestinations.length,3)
+ await click(button('Edit search'))
+ await click(button('Flying from'))
+ await click(button('DXB'))
+ await click(button('Find destinations'))
+ assert.equal(calls()[2].origin,'DXB')
+ assert.equal(calls()[2].recentDestinations[0].country,'France')
+ assert.equal(calls()[2].alternatives,false)
+ await click(button('Edit search'))
+ await click(button('Reset history'))
+ assert.ok(!$('.memoryLine'))
+})
+test('context is opt in, previewable and removable, and expiry does not re-enable it',async t=>{
+ const writes=new Map()
+ const {click,input,$,button,requests,win}=await render(t,{vault:async ({action,key,value})=>{
+  if(action==='load')return {}
+  writes.set(key,value)
+  return true
+ }})
+ await input($('#wish'),'Private draft notes')
+ const toggle='[aria-label="Use personal context"]'
+ await click('.prefsButton')
+ assert.equal($(toggle).getAttribute('aria-checked'),'false')
+ await click(toggle)
+ await input($('[aria-label="Personal travel context"]'),'Independent small hotels')
+ await click('dialog .primary')
+ await click(button('Review AI brief'))
+ assert.match($('.brief').textContent,/Independent small hotels/)
+ assert.doesNotMatch($('[aria-label="Travel brief to copy"]').value,/Independent small hotels|Private draft notes/)
+ await click(button('Start research'))
+ assert.equal(requests.find(([u])=>u==='/api/research')[1].personalContext,'Independent small hotels')
+ await click('.keepPlace')
+ assert.doesNotMatch(writes.get('trips.v3.saved.'+accountID),/Independent small hotels|Private draft notes/)
+ assert.doesNotMatch(writes.get('trips.v3.prefs.'+accountID),/Private draft notes/)
+ assert.match(writes.get('trips.v3.prefs.'+accountID),/Independent small hotels/)
+ assert.equal(win.localStorage.length,0)
+ assert.equal(win.sessionStorage.length,0)
+ await click('.prefsButton');await click(toggle);await click('dialog .primary')
+ await click(button('Research again'))
+ assert.equal(requests.filter(([u])=>u==='/api/research').at(-1)[1].personalContext,undefined)
+})
+test('an itinerary is available on first read, walk gets only the city and stops, entry research is independent',async t=>{
+ const {chooseCountries,win,click,$,button,requests}=await render(t)
+ const messages=[],calls=[]
+ win.webkit={messageHandlers:{tripsFlyover:{postMessage:p=>messages.push(p)}}}
+ const old=win.fetch
+ win.fetch=async(u,init)=>{
+  if(u!=='/api/research')return old(u,init)
+  const b=JSON.parse(init.body);calls.push(b)
+  if(b.mode==='entry')return Response.json({visa:'Confirm documents before departure',entryStatus:'check',costs:{},sources:[]})
+  const d=responseFor(b).destinations[0]
+  return Response.json({destinations:[{...d,planKind:'itinerary',days:[{date:b.start,end:b.end,title:'Left Bank',activities:['Walk the river'],places:['Notre-Dame']}]}]})
+ }
+ await click('.prefsButton');await chooseCountries('jpn','can');await click('dialog .primary')
+ await click(button('Find destinations'));await click('.cardOpen')
+ assert.match($('.heroType').textContent,/🇫🇷France/)
+ await click(button('Itinerary ready'));assert.ok($('.dayPlan').textContent.includes('Walk the river'))
+ assert.equal(calls.length,1)
+ await click('.heroType .walkLaunch')
+ assert.deepEqual(JSON.parse(JSON.stringify(messages[0])),{lat:iris.lat,lng:iris.lng,name:'Paris',country:'France',mode:'walk',sights:['Seine']})
+ await click(button('Check entry'));await click(button('Check entry rules'))
+ assert.equal(calls[1].mode,'entry')
+ assert.equal(calls[1].residence,'Canada')
+ assert.match($('.admission').textContent,/Confirm documents/)
+ await click(button('Itinerary ready'))
+ assert.ok($('.dayPlan'))
+ assert.ok(!requests.some(([url])=>url==='/api/quotes'))
+})
+
+test('the travel brief can be copied independently and there is no local quota lookup',async t=>{
+ const {win,click,$,button,input,requests}=await render(t,{provider:true})
+ await input($('#wish'),'Morning markets')
+ await click(button('Review AI brief'))
+ let copied
+ Object.defineProperty(win.navigator,'clipboard',{value:{writeText:async text=>{copied=text}}})
+ await click(button('Copy travel brief'))
+ assert.match($('.brief').textContent,/Morning markets/)
+ assert.doesNotMatch(copied,/Morning markets/)
+ assert.match(copied,/Kolkata/)
+ assert.equal(copied,$('[aria-label="Travel brief to copy"]').value)
+ await click('.sheetTitle .circle')
+ await click('.login')
+ assert.equal($('dialog a').href,'https://chatgpt.com/settings/usage')
+ assert.doesNotMatch($('dialog').textContent,/Trips research allowance|searches left/i)
+ await click('.sheetTitle .circle')
+ assert.ok(!requests.some(([url])=>url==='/api/research'||url==='/api/usage'))
+})
+
+test('search and automatic map work continue beyond the former daily and minute caps',async t=>{
+ const {click,$,button,input,requests}=await render(t)
+ const searches=()=>requests.filter(([url])=>url==='/api/research')
+ await click(button('Find destinations'))
+ for(let expected=1;expected<=21;expected++){
+  await waitUntil(()=>searches().length===expected&&button('Research again')?.disabled===false)
+  if(expected<21)await click(button('Research again'))
+ }
+ assert.equal(searches().length,21)
+ await click('.mapTop button');await input($('.searchBox input'),'ALA');await click('.listRow')
+ await waitUntil(()=>searches().length>=22)
+ const calls=searches()
+ assert.equal(calls.length,22)
+ assert.equal(calls.at(-1)[1].destination.id,'ALA')
+ assert.equal($('.usageNotice,.usageCount'),null)
+ assert.ok(!requests.some(([url])=>url==='/api/usage'))
+})
+test('ChatGPT refusal shows one wait hint and the plan link, without auto retry or a local hold',async t=>{
+ const {win,click,$,button}=await render(t)
+ const fetch=win.fetch
+ let calls=0
+ win.fetch=async(url,init)=>{
+  if(url!=='/api/research'||++calls>1)return fetch(url,init)
+  return Response.json({error:'ChatGPT received too many requests.'},{status:429,headers:{'retry-after':'1'}})
+ }
+ await click(button('Find destinations'))
+ const failure=$('.researchFailure')
+ assert.match(failure.textContent,/ChatGPT received too many requests. Try again in 1 second./)
+ assert.equal(failure.textContent.match(/Try again/g).length,1)
+ assert.equal(failure.querySelector('a').href,'https://chatgpt.com/settings/usage')
+ assert.ok(!button('Find destinations').disabled)
+ await wait(1150)
+ assert.equal(calls,1)
+ await click(button('Find destinations'))
+ assert.equal(calls,2)
+ assert.ok($('.candidate'))
+ assert.equal($('.researchFailure'),null)
+})
+test('background refusal cancels queued automatic research without blocking an explicit next check',async t=>{
+ const {win,click,$,input,button}=await render(t)
+ const fetch=win.fetch
+ let finish,calls=0
+ win.fetch=async(url,init)=>{
+  if(url!=='/api/research'||++calls>1)return fetch(url,init)
+  return new Promise(resolve=>{finish=()=>resolve(Response.json({error:'ChatGPT reported a plan limit.'},{status:429}))})
+ }
+ const city=async id=>{await click('.mapTop button');await input($('.searchBox input'),id);await click('.listRow')}
+ await city('ALA')
+ await click(button('Research prices'))
+ await city('BKK')
+ assert.ok($('.checking'))
+ finish()
+ await wait(1350)
+ assert.equal(calls,1)
+ assert.equal($('.checking .alertText').textContent,'ChatGPT reported a plan limit.')
+ assert.equal($('.checking a').href,'https://chatgpt.com/settings/usage')
+ await click(button('Research prices'))
+ assert.equal(calls,2)
+ assert.equal($('.checking a'),null)
+})
+
+test('Vault loads before render, failed writes alert and leave the profile in memory',async t=>{
+ const events=[]
+ const {click,win,input,$,button}=await render(t,{vault:async ({action,key})=>{
+  events.push(action)
+  if(action==='load'){
+   await wait(60)
+   return {['trips.v3.prefs.'+accountID]:JSON.stringify({passport:'Canada',residence:'Canada'})}
+  }
+  return false
+ }})
+ assert.match($('.preference').textContent,/Canada passport/)
+ assert.ok(!$('.storageNotice'))
+ await click('.prefsButton')
+ assert.match($('dialog').textContent,/Encrypted on this Mac/)
+ await input($('[name="passport"]'),'India')
+ await click('dialog .primary')
+ assert.match($('.storageNotice[role="alert"]').textContent,/Encrypted storage unavailable/)
+ assert.match($('.preference').textContent,/India passport/)
+ await click(button('Find destinations'))
+ assert.deepEqual(events,['load','set'])
+ assert.equal(win.localStorage.length,0)
+ assert.equal(win.sessionStorage.length,0)
+})
+test('Browser reports and removes old plaintext data only after explicit confirmation',async t=>{
+ const key='trips.v3.prefs.local'
+ const {click,win,$,button,requests}=await render(t,{desktop:false,connected:false,prepare(win){
+  win.localStorage.setItem(key,JSON.stringify({passport:'Canada',residence:'Canada'}))
+  win.localStorage.setItem('other-app','leave alone')
+  win.sessionStorage.setItem('trips.v3.intent',JSON.stringify({mode:'discover',expires:Date.now()+50000}))
+ }})
+ assert.match($('.storageNotice').textContent,/unencrypted Trips data/)
+ assert.doesNotMatch($('.preference').textContent,/Canada/)
+ await click(button('Review removal'))
+ await click(button('Cancel'))
+ assert.ok(win.localStorage.getItem(key))
+ await click(button('Review removal'))
+ await click(button('Delete old data'))
+ assert.equal(win.localStorage.getItem(key),null)
+ assert.equal(win.localStorage.getItem('other-app'),'leave alone')
+ assert.equal(win.sessionStorage.length,0)
+ assert.match($('.storageNotice').textContent,/Temporary session/)
+ assert.doesNotMatch($('.storageNotice').textContent,/unencrypted Trips data/)
+ assert.ok(!requests.some(([url])=>url==='/api/research'))
+})
+test('Copy trip requires a preview and an explicit click, never saves a file',async t=>{
+ const {win,click,$,button,input}=await render(t)
+ let copied
+ Object.defineProperty(win.navigator,'clipboard',{value:{writeText:async text=>{copied=text}}})
+ await input($('#wish'),'Private plans')
+ await click(button('Find destinations'))
+ await click('.cardBody')
+ await click(button('Itinerary'));await click(button('Create itinerary'))
+ await click('[aria-label="Copy trip"]')
+ assert.equal(copied,undefined)
+ assert.equal($('a[download]'),null)
+ assert.match($('dialog').textContent,/clipboard history/)
+ const preview=$('dialog textarea').value
+ assert.match(preview,/Walk the river/)
+ assert.doesNotMatch(preview,/Private plans|https:/)
+ await click(button('Copy to clipboard'))
+ assert.equal(copied,preview)
+})

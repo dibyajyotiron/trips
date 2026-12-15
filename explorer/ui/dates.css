@@ -1,0 +1,199 @@
+/* The travel dates panel has its own dimensions inside the shared sheet. */
+dialog.wide:has(.dtPicker){
+ width:min(766px,94vw);max-height:94dvh;
+ background:radial-gradient(ellipse at 20% 0%,#2027316b,transparent 55%),#12161e;
+ border-color:#ffffff21;box-shadow:0 28px 100px #000a,inset 0 1px #ffffff08;
+}
+dialog:has(.dtPicker) article{padding:clamp(17px,3vh,28px) 28px}
+dialog:has(.dtPicker) .sheetTitle{margin-bottom:16px}
+dialog:has(.dtPicker) .sheetTitle h2{font-size:clamp(22px,3.3vw,27px);font-weight:540}
+.dtPicker{
+ --accent:#f1ca8d;--dtText:#e6eaf2;--dtMuted:#a7afbb;--dtLine:#ffffff1c;
+ --dtRow:clamp(32px,4.85dvh,43px);color:var(--dtText);font-size:14px;
+ font-variant-numeric:tabular-nums;
+}
+.dtPicker button:disabled{opacity:.36;cursor:default;transform:none}
+.dtPicker button:focus-visible,.dtDial>svg:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.dtBar,.dtTyped,.dtSummary,.dtPages,.dtFlexSteps,.dtStepper{display:flex;align-items:center}
+.dtBar,.dtPages{justify-content:space-between;gap:16px}
+.dtBar{min-height:49px}
+.dtBar.dtFree{justify-content:center}
+.dtModes,.dtUnits{
+ display:flex;gap:2px;padding:4px;border-radius:28px;
+ background:#090c11a8;box-shadow:inset 0 0 0 1px #ffffff0d;
+}
+.dtModes button,.dtUnits button{font-weight:510;color:var(--dtMuted);border-radius:28px}
+.dtModes button{height:36px;min-width:111px;padding:0 15px;font-size:13px;gap:6px}
+.dtModes svg,.dtArrow svg,.dtStepper svg{font-size:16px}
+.dtModes [aria-pressed=true],.dtUnits [aria-pressed=true]{
+ background:linear-gradient(157deg,#333945,#252c38);color:white;
+ box-shadow:0 2px 5px #0005,inset 0 1px #ffffff1c;
+}
+.dtModes [aria-pressed=true] svg{color:var(--accent)}
+.dtModes button:hover,.dtUnits button:hover{color:#fff}
+.dtTyped{border:1px solid var(--dtLine);background:#ffffff02;border-radius:14px}
+.dtTyped label{display:grid;gap:3px;font-size:11px;line-height:1.15;color:var(--dtMuted);padding:8px 13px}
+.dtTyped:focus-within{border-color:#f1ca8d8f}
+.dtTyped label:focus-within{color:var(--accent)}
+.dtTyped label+label{border-left:1px solid var(--dtLine)}
+.dtTyped input{
+ appearance:none;-webkit-appearance:none;width:9em;height:18px;
+ color:var(--dtText);font-size:13px;line-height:1.2;font-weight:520;
+}
+.dtTyped input::-webkit-date-and-time-value{margin:0;text-align:left}
+.dtTyped input::-webkit-calendar-picker-indicator{cursor:pointer;opacity:.54;padding:0}
+.dtCalendar{position:relative;margin:14px 0 8px;touch-action:pan-y}
+.dtArrow,.dtStepper button{
+ height:34px;width:34px;border-radius:50%;color:#e4e9f2;
+ border:1px solid var(--dtLine);background:#ffffff04;flex:none;
+}
+.dtArrow:enabled:hover,.dtStepper button:enabled:hover{background:#ffffff16;border-color:#ffffff32;color:white}
+.dtCalendar>.dtArrow{position:absolute;top:1px;z-index:1}
+.dtCalendar>.dtArrow:first-child{left:0}
+.dtCalendar>.dtArrow:last-child{right:0}
+.dtSpread{display:grid;grid-template-columns:1fr 1fr;gap:32px}
+.dtSpread,.dtSeasonGrid,.dtFlexible{animation:dtShow .26s ease-out both}
+@keyframes dtShow{from{opacity:.3;transform:translateY(3px)}to{opacity:1;transform:none}}
+.dtHeading{font-size:15.5px;font-weight:590;letter-spacing:-.025em;text-align:center;line-height:36px;color:#f9f8f5}
+.dtWeek,.dtGrid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));justify-items:stretch;text-align:center}
+.dtWeek{color:#9ba5b4;font-size:11.5px;line-height:30px;margin:3px 0}
+.dtGrid{grid-auto-rows:var(--dtRow)}
+.dtGrid>div{display:grid;place-items:center;position:relative;isolation:isolate}
+.dtGrid button{
+ width:min(100%,calc(var(--dtRow) - 2px));height:auto;aspect-ratio:1;
+ border-radius:50%;font-size:14px;
+ font-weight:470;line-height:1;color:#e6eaf2;position:relative;
+}
+.dtGrid button[aria-current=date]:after{
+ content:'';width:4px;height:4px;border-radius:50%;position:absolute;
+ bottom:9%;left:calc(50% - 2px);background:var(--accent);
+}
+.dtGrid button:disabled{opacity:.23}
+.dtGrid button:enabled:hover,.dtGrid .dtPreview button{color:white;background:#ffffff0f;box-shadow:inset 0 0 0 1px #ffdfabb0}
+.dtGrid button:focus-visible{outline-offset:-1px}
+.dtGrid .dtSpan:before{content:'';position:absolute;inset:1px 0;background:#f1ca8d1e;z-index:-1}
+.dtSpan.dtFrom:before{left:50%}
+.dtSpan.dtTo:before{right:50%}
+.dtSpan:nth-child(7n+1):before{border-radius:18px 0 0 18px}
+.dtSpan:nth-child(7n):before{border-radius:0 18px 18px 0}
+.dtGrid .dtPoint button,.dtGrid .dtPoint button:enabled:hover{
+ background:linear-gradient(140deg,#ffe5b7,#edc387);font-weight:660;color:#261a0d;
+ box-shadow:0 3px 12px #05050626,inset 0 1px #ffffffe6;outline-offset:1px;
+}
+.dtPoint button[aria-current=date]:after{background:#261a0d}
+.dtFlexSteps{gap:6px;flex-wrap:wrap;justify-content:flex-start}
+.dtFlexSteps button,.dtCustom{
+ border-radius:30px;height:34px;display:flex;align-items:center;
+ border:1px solid var(--dtLine);font-size:12px;color:#cfd6e1;padding:0 14px;
+}
+.dtFlexSteps button:hover{color:white;border-color:#ffffff4d}
+.dtFlexSteps button[aria-pressed=true],.dtCustom:focus-within{background:#f1ca8d10;border-color:#edc3878f;color:var(--accent)}
+.dtCustom{margin-left:auto;padding:0 13px}
+.dtCustom input{text-align:center;width:2.8em;background:#ffffff0a;border-radius:4px;padding:2px 0;margin:0 4px;color:#fff}
+.dtCustom input::-webkit-inner-spin-button,.dtCount input::-webkit-inner-spin-button{display:none}
+.dtSummary{gap:20px;padding-top:17px;border-top:1px solid var(--dtLine);margin-top:18px}
+.dtSummary>div{flex:1;line-height:1.5;font-size:14px}
+.dtSummary strong{font-weight:570;display:block}
+.dtSummary small{font-size:12.5px;display:block;color:var(--dtMuted);margin-top:2px}
+.dtSummary .dtCancel{font-size:13px;padding:10px 1px;color:#c7cfda}
+.dtSummary .dtCancel:hover{color:white}
+.dtSummary .primary{width:auto;min-height:45px;min-width:134px;padding:12px 21px;font-size:14px;border-radius:14px}
+.dtFlexible{display:grid;grid-template-columns:43% 1fr;padding:26px 0 10px;gap:0}
+.dtFlexible h3{font-size:18px;letter-spacing:-.035em;font-weight:540;color:#f6f6f6;margin:0;line-height:1.25}
+.dtLength,.dtSeasons{display:flex;flex-direction:column;align-items:center;gap:13px}
+.dtLength{padding-right:24px;justify-content:space-between}
+.dtSeasons{border-left:1px solid var(--dtLine);padding-left:28px}
+.dtPages{width:100%;font-size:13px;font-weight:510;color:#c4cad6}
+.dtPages button{width:30px;height:30px}
+.dtSeasonGrid{display:grid;width:100%;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;flex:1}
+.dtSeasonGrid button{
+ font-size:14px;flex-direction:column;gap:5px;border-radius:15px;border:1px solid var(--dtLine);
+ padding:11px 5px;min-height:54px;color:#e9edf5;background:#ffffff03;
+}
+.dtSeasonGrid button small{font-size:11.5px;line-height:1;color:#99a2b2}
+.dtSeasonGrid button:hover,.dtSeasonGrid .dtHover{background:#ffffff0c;border-color:#f1ca8d5c}
+.dtSeasonGrid button[aria-pressed=true]{
+ background:linear-gradient(155deg,#f1ca8d25,#f1ca8d0d);border-color:var(--accent);
+ color:#ffe5b7;box-shadow:inset 0 1px #fff1;
+}
+.dtSeasonGrid [aria-pressed=true] small{color:#f3debbaa}
+.dtSeasons>small{color:var(--dtMuted);font-size:12px}
+.dtUnits{width:100%;max-width:253px}
+.dtUnits button{flex:1;height:32px;min-width:0;font-size:12px}
+.dtDial{width:min(100%,clamp(195px,31dvh,237px));aspect-ratio:1;position:relative}
+.dtDial svg{
+ display:block;width:100%;height:100%;border-radius:50%;touch-action:none;cursor:grab;
+ background:radial-gradient(ellipse at 50% 48%,#ffffff07,#242b3407 50%,transparent 61%);
+}
+.dtDial svg:active{cursor:grabbing}
+.dtTrack{stroke-width:11;stroke-linecap:round;fill:none}
+.dtThumb{filter:drop-shadow(0px 3px 5px #0009)}
+.dtCount{position:absolute;top:49%;left:50%;transform:translate(-50%,-50%);width:58%;text-align:center}
+.dtCount input{
+ width:100%;text-align:center;font-size:clamp(41px,6.8dvh,58px);font-weight:470;letter-spacing:-.065em;
+ font-variant-numeric:proportional-nums;line-height:1.12;color:#fffaf2;appearance:textfield;
+}
+.dtCount input:focus{outline:1px solid #f1ca8d70;border-radius:13px}
+.dtCount span{font-size:13px;color:var(--dtMuted)}
+.dtStepper{position:absolute;bottom:3%;left:50%;transform:translateX(-50%);gap:13px}
+@media (max-height:710px) and (min-width:720px){
+ dialog:has(.dtPicker) article{padding-block:15px}
+ dialog:has(.dtPicker) .sheetTitle{margin-bottom:9px}
+ .dtCalendar{margin-block:7px}
+ .dtWeek{line-height:25px}
+ .dtSummary{margin-top:12px;padding-top:12px}
+ .dtFlexible{padding:14px 0 4px}
+}
+@media (max-width:719px){
+ dialog:has(.dtPicker) article{padding:17px}
+ dialog:has(.dtPicker) .sheetTitle{margin-bottom:12px}
+ .dtPicker{--dtRow:clamp(36px,5.1dvh,44px)}
+ .dtBar{flex-direction:column;gap:11px}
+ .dtBar,.dtModes,.dtTyped{width:100%}
+ .dtModes button{min-width:0;padding:0 8px}
+ .dtModes button,.dtTyped label{flex:1}
+ .dtTyped input{width:100%;min-width:0}
+ .dtTyped label{min-width:0;padding:7px 10px}
+ .dtSpread{grid-template-columns:1fr;max-width:370px;margin:auto}
+ .dtCalendar{margin:10px 0 8px}
+ .dtFlexSteps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+ .dtFlexSteps button,.dtCustom{padding:0;justify-content:center;font-size:12px;white-space:nowrap}
+ .dtCustom{margin-left:0}
+ .dtCustom input{width:2.5em}
+ .dtSummary{display:grid;grid-template-columns:auto 1fr;gap:10px 18px;margin-top:14px;padding-top:13px}
+ .dtSummary>div{grid-column:1/-1;text-align:center}
+ .dtSummary .dtCancel{padding-inline:8px}
+ .dtFlexible{grid-template-columns:1fr;gap:16px;padding:15px 0 0}
+ .dtLength{padding:0;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:auto auto;gap:8px 0}
+ .dtLength h3{align-self:end;text-align:center}
+ .dtUnits{align-self:start;flex-direction:column;width:92%;justify-self:center;border-radius:18px}
+ .dtUnits button{flex:auto;height:29px}
+ .dtDial{grid-column:1;grid-row:1/3;justify-self:center;width:min(100%,177px)}
+ .dtCount input{font-size:clamp(32px,9vw,40px)}
+ .dtCount span{font-size:12px}
+ .dtStepper button{height:30px;width:30px}
+ .dtStepper{gap:7px;bottom:0}
+ .dtFlexible h3{font-size:16px}
+ .dtSeasons{border:0;gap:8px;padding:0}
+ .dtSeasonGrid{gap:6px}
+ .dtSeasonGrid button{padding:9px 4px;gap:3px;border-radius:12px}
+ .dtSeasons>small{text-align:center}
+}
+@media (max-width:719px) and (max-height:735px){
+ dialog:has(.dtPicker) article{padding-block:12px}
+ dialog:has(.dtPicker) .sheetTitle{margin-bottom:8px}
+ .dtBar{gap:6px}
+ .dtCalendar{margin-block:6px}
+ .dtWeek{line-height:22px}
+ .dtPicker{--dtRow:34px}
+ .dtSummary{margin-top:9px;padding-top:9px;row-gap:7px}
+ .dtLength{max-height:140px}
+ .dtDial{max-width:140px}
+}
+@media (max-width:350px){
+ .dtTyped input::-webkit-calendar-picker-indicator{display:none}
+ .dtFlexSteps button,.dtCustom{font-size:11.5px}
+}
+@media (prefers-reduced-motion:reduce){
+ .dtSpread,.dtSeasonGrid,.dtFlexible{animation:none}
+}

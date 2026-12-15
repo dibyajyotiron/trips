@@ -1,0 +1,5 @@
+public/explore/** linguist-generated=true
+*.jpg binary
+*.icns binary
+*.sh text eol=lf
+*.command text eol=lf
