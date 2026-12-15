@@ -11,7 +11,7 @@ import {Dates} from './dates.jsx'
 import {Brief,Gallery,Cover,ResearchToggle} from './discovery.jsx'
 import {useChecks} from './background.jsx'
 import {createExplorations,appendChoices,distinctCountries,putDestination} from './explorations.mjs'
-import {ActivityButton,Activity} from './activity.jsx'
+import {ActivityButton,Activity,NewSearch} from './activity.jsx'
 import {jobKey,combineTrip,researchBody} from './journey.mjs'
 import './style.css'
 import './voyage.css'
@@ -505,8 +505,8 @@ function Main(){
   <button className="aboutTrips" onClick={()=>setModal('info')}><Info/>About Trips</button></footer>
   {!!message&&<div className="toast" role="alert"><span>{message}</span>{user?.signedIn&&!user.planEnabled&&<button className="textLink" onClick={()=>connect()}>Allow access</button>}<button aria-label="Dismiss" onClick={()=>setMessage('')}><X/></button></div>}
   {(login||busy.includes('Wego'))&&<div className="working" role="status"><div><div className="spinner"><Logo/></div><h4>{login?'Finish sign-in in your browser':busy}</h4><p>{login?'Review access on OpenAI’s page, then return to Trips.':busy.includes('Wego')?'Approve access on Wego’s website, then return to Trips.':'Your dates and preferences will stay on screen.'}</p><button className="secondary" onClick={login?stopSigning:cancel}>Cancel</button></div></div>}
-  {modal&&<Sheet key={modal} wide={['compare','dates','profile','gallery'].includes(modal)} title={titles[modal]} close={close}>
-   {modal==='activity'&&<Activity history={historyState} checks={checks} focus={focus} start={goBack} cancel={cancelTask} remove={removeSearch}/>}
+  {modal&&<Sheet key={modal} wide={['compare','dates','profile','gallery'].includes(modal)} title={titles[modal]} titleAction={modal==='activity'?<NewSearch start={goBack}/>:null} close={close}>
+   {modal==='activity'&&<Activity history={historyState} checks={checks} focus={focus} cancel={cancelTask} remove={removeSearch}/>}
    {modal==='copy'&&active&&<CopyTrip d={active} q={q}/>}
    {modal==='dates'&&<Dates q={q} close={close} commit={patch=>{change(patch);close()}}/>}
    {modal==='brief'&&<Brief q={q} area={pick} recent={pick?[]:seen} planEnabled={user?.planEnabled} submit={()=>{close();run(pick?'country':'discover')}}/>}

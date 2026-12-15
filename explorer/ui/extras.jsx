@@ -15,11 +15,11 @@ export function Link({href,children,className}){
  }catch{return null}
  return <a className={className} href={href} target="_blank" rel="noreferrer noopener">{children}<ArrowUpRight/></a>
 }
-export function Sheet({title,close,children,wide}){
+export function Sheet({title,titleAction,close,children,wide}){
  const ref=useRef()
  useEffect(()=>{const el=ref.current;el.showModal();const focus=el.querySelector('[data-focus]');focus?.focus();return()=>el.close()},[])
  return <dialog ref={ref} className={wide?'wide':''} aria-label={title} onCancel={close} onClick={e=>{if(e.target===ref.current)close()}}>
-  <article><div className="sheetTitle between"><h2>{title}</h2><button className="circle" aria-label="Close" onClick={close}><X/></button></div>{children}</article>
+  <article><div className="sheetTitle between"><h2 tabIndex={titleAction?-1:undefined} data-focus={titleAction?true:undefined}>{title}</h2>{titleAction}<button className="circle" aria-label="Close" onClick={close}><X/></button></div>{children}</article>
  </dialog>
 }
 const normalize=t=>t.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()

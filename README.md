@@ -28,7 +28,7 @@ The screenshots show the real planner with fictional traveller details, airlines
 
 ## Install
 
-**[Download Trips 2.3.1 for Mac](https://github.com/dibyajyotiron/trips/releases/download/v2.3.1/Trips-2.3.1.dmg)** · [All releases](https://github.com/dibyajyotiron/trips/releases) · Apple silicon · macOS Sonoma 14 or later
+**[Download Trips 2.3.2 for Mac](https://github.com/dibyajyotiron/trips/releases/download/v2.3.2/Trips-2.3.2.dmg)** · [All releases](https://github.com/dibyajyotiron/trips/releases) · Apple silicon · macOS Sonoma 14 or later
 
 1. Quit any older copy of Trips. Open the release’s **.dmg** and drag **Trips** to Applications. Open it from there.
 2. Choose **Sign in with ChatGPT**. Review the request in your browser, then return to Trips. Research requires an eligible account with plan access enabled. No OpenAI API key is needed.
@@ -67,7 +67,7 @@ Imagine you have a week off in February. Two of you want street food, old neighb
 
 ### Keep exploring while Trips works
 
-Open **Saved** while a plan is running. Return to **Explore** to pick up where you left off. The clock icon opens **Search history**, where you can start **New search**, switch between plans or cancel a queued search. Each search keeps its dates, results and changes in the current window. Bookmark trips you want to keep before quitting or reloading.
+Open **Saved** while a plan is running. Return to **Explore** to pick up where you left off. Open **Search history** with the clock icon to switch between plans or choose **New search**. Closing the panel keeps your searches running. **Cancel** stops only the search beside it. History lasts for the current session. Bookmark any trips you want to keep before reloading, signing out or restarting Trips for an update.
 
 ### Planning a month away?
 
