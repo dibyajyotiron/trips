@@ -741,3 +741,35 @@ test('a four-week flexible search defaults to regional stays and supports an exp
  assert.equal(search.routeStyle,'one')
  assert.equal(search.timing.nights,28)
 })
+
+test('Long stays lead with routes. Sorting by trip total keeps cheaper incomplete subtotals last.',async t=>{
+ const {win,$,all,click,input,button}=await render(t,{provider:true})
+ assert.equal($('footer button').textContent,'1 price connection')
+ const original=win.fetch
+ win.fetch=async(url,init)=>{
+  if(url!=='/api/research')return original(url,init)
+  const q=JSON.parse(init.body)
+  const payload=responseFor(q)
+  const [incomplete,single,tour]=payload.destinations
+  incomplete.costs={food:{total:10,estimated:true}}
+  const costs=flight=>Object.fromEntries(Object.entries({flight,hotel:500,food:180,transfer:40,transit:50,visa:0}).map(([k,total])=>[k,{total,estimated:true}]))
+  single.costs=costs(200)
+  tour.costs={...costs(500),intercity:{total:45,estimated:true}}
+  tour.route={returnAirport:'LIS',bases:[{name:'Lisbon',nights:7,start:q.start,end:shift(q.start,7)},{name:'Porto',nights:7,start:shift(q.start,7),end:q.end}]}
+  return Response.json(payload)
+ }
+ await click('.whenLine')
+ await input($('input[aria-label="Return date"]'),shift(defaults().start,14))
+ await click(button('Apply dates'))
+ await click(button('Find destinations'))
+ const order=$('[aria-label="Sort destinations"]')
+ const names=()=>all('.cardOpen h3').map(el=>el.textContent)
+ assert.equal(order.value,'tours')
+ assert.deepEqual(names(),['Lisbon','Paris','San Juan'])
+ await input(order,'total')
+ assert.deepEqual(names(),['San Juan','Lisbon','Paris'])
+ await click($('nav button:nth-child(2)'));await click($('nav button'))
+ assert.equal($('[aria-label="Sort destinations"]').value,'total')
+ await input($('[aria-label="Sort destinations"]'),'fit')
+ assert.deepEqual(names(),['Paris','San Juan','Lisbon'])
+})

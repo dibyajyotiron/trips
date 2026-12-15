@@ -13,7 +13,7 @@ Use the latest release. Version 2.3.0 introduced encrypted desktop storage and a
 | Traveller preferences, optional personal context, saved trips and recent destination history | Authenticated AES-256-GCM encryption in `vault.enc` |
 | Local account and OAuth client registrations | Encrypted with a separate AES-256-GCM key and stored in `registrations.enc` |
 | Encryption master key and optional partner credentials | Separate macOS login Keychain items |
-| Login tokens, unsaved trip drafts, API sessions and desktop session cookie | In memory for the running session |
+| Login tokens, active searches, unsaved drafts, API sessions and desktop session cookie | In memory for the running session |
 | Window position, port number, update preferences and migration status | Ordinary macOS settings without the travel profile |
 
 Encrypted files live in `~/Library/Application Support/Trips`. The directory must belong to your account with mode 0700. Data files use mode 0600. A random device key derives separate profile and registration keys using HKDF-SHA256. Each encrypted write uses a new nonce, verifies the temporary ciphertext and replaces the file atomically. Keychain failure or damaged ciphertext prevents opening the affected storage. There is no plaintext disk fallback.

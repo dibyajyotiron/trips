@@ -74,7 +74,7 @@ final class Trips: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
 
     private func makeWindow() {
         window.delegate = self
-        window.title = "Trips 2.3.0"
+        window.title = "Trips 2.3.1"
         window.isRestorable = false
         window.minSize = NSSize(width: 440, height: 540)
         window.isReleasedWhenClosed = false
@@ -138,7 +138,7 @@ final class Trips: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
             configuration.userContentController.add(handler, name: FlyoverHandler.name)
             configuration.websiteDataStore = .nonPersistent()
             configuration.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "tripsVault")
-            configuration.applicationNameForUserAgent = "TripsDesktop/2.3.0"
+            configuration.applicationNameForUserAgent = "TripsDesktop/2.3.1"
             let web = WKWebView(frame: root.bounds, configuration: configuration)
             web.isHidden = true
             web.underPageBackgroundColor = window.backgroundColor

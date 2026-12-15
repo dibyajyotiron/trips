@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/destinations.jpg" alt="Trips compares Bangkok, Athens and Mahé on a globe, with routes from Dubai and estimated prices for two travellers." width="100%">
+  <img src="docs/images/destinations.jpg" alt="Trips compares Bangkok, Athens, Hanoi, Mahé, Tokyo and Paris on a globe, with routes from Dubai and estimated prices for two travellers." width="100%">
 </p>
 
 <h1 align="center">Trips for Mac</h1>
@@ -24,11 +24,11 @@
   <a href="#build-from-source">Build</a>
 </p>
 
-The screenshots show the real planner with a fictional traveller, sample itineraries and illustrative prices in USD. No live booking or personal account was used.
+The screenshots show the real planner with fictional traveller details, airlines, sellers, itineraries and prices in USD. No live booking or personal account was used.
 
 ## Install
 
-**[Get the latest Mac release](https://github.com/dibyajyotiron/trips/releases/latest)** · Apple silicon · macOS Sonoma 14 or later
+**[Download Trips 2.3.1 for Mac](https://github.com/dibyajyotiron/trips/releases/download/v2.3.1/Trips-2.3.1.dmg)** · [All releases](https://github.com/dibyajyotiron/trips/releases) · Apple silicon · macOS Sonoma 14 or later
 
 1. Quit any older copy of Trips. Open the release’s **.dmg** and drag **Trips** to Applications. Open it from there.
 2. Choose **Sign in with ChatGPT**. Review the request in your browser, then return to Trips. Research requires an eligible account with plan access enabled. No OpenAI API key is needed.
@@ -61,21 +61,37 @@ Imagine you have a week off in February. Two of you want street food, old neighb
 
 1. Set **Flying from**, travellers and the **group budget**. Pick exact dates or a flexible travel window and length of stay.
 2. Under **Visa & preferences**, choose your passport and residence countries separately. Add interests, pace and weather. Enter country names only. Leave passport numbers out.
-3. Choose **Review AI brief** to see the request, then **Find destinations**. Trips considers your departure airport, travel dates, budget and interests. Try **New countries** to explore beyond recent suggestions.
+3. Choose **Review AI brief** to see the request, then **Find destinations**. Trips considers your departure airport, travel dates, budget and interests. Trips asks for six well-supported choices. **New countries** adds alternatives to your shortlist without removing the places you already liked.
 4. Already curious about a place? Select a country on the globe. **Auto-research map picks** can run searches as you browse. Turn it off to choose when to use your plan.
 5. Bookmark interesting options. Use **Compare** to check trips side by side with the same origin, party, currency, booking market and entry profile.
 
+### Keep exploring while Trips works
+
+Open **Saved** while a plan is running. Return to **Explore** to pick up where you left off. The clock icon opens **Search history**, where you can start **New search**, switch between plans or cancel a queued search. Each search keeps its dates, results and changes in the current window. Bookmark trips you want to keep before quitting or reloading.
+
+### Planning a month away?
+
+For stays of 14 nights or more, **Route style** lets you move roughly once a week, travel more slowly or choose one base. Unless you choose one base, **Multi-stop first** brings routes with several overnight stops to the top when available. Choose **Best match** to return to the original ranking. Trips can plan several stays with check-in dates, transfers and a different airport for the flight home. When Trips can locate each stop, the globe shows a button with the number of stays. For the Vietnam example below, choose **View 3 stays** and step through the route. The lines show the sequence of places. Use the transport links for actual connections.
+
 ## Understand the price
 
-![Bangkok example showing a fictional estimated total of 2,538 US dollars and a category breakdown](docs/images/costs.jpg)
+![Bangkok flight comparison with fictional airlines, local departure times and group prices](docs/images/costs.jpg)
 
-A low airfare can hide a costly stay. **Costs** separates return flights, accommodation, airport transfers, local transport, visa fees and food. A partial total leaves out missing categories. Treat estimates as planning figures and recheck dates, taxes, baggage and cancellation rules with the seller.
+Compare the airlines and sellers returned by connected suppliers. Filter the list, sort by total, journey time or stops, and choose **Use total** to apply a fare to your budget. **Clear total** restores the suggested price. Google Flights, Skyscanner and Wego also have direct search links.
+
+Trips shows up to 50 flight offers per connected source. Results depend on provider access and inventory. Outbound-only options, unfinished searches and incomplete fares appear separately and stay out of the group total.
+
+Choose **Lowest trip total** on the shortlist to compare trips with every cost category filled in. Estimates count and incomplete budgets appear last.
+
+A low airfare can hide a costly stay. **Costs** separates return flights, accommodation, airport transfers, local transport, visa fees and food. A multi-stop itinerary adds travel between cities and checks hotel dates for each stay. A partial total leaves out missing categories. Treat estimates as planning figures and recheck dates, taxes, baggage and cancellation rules with the seller.
+
+![A fictional seven-night Bangkok budget for two people, with a $2,538 estimated total](docs/images/budget.jpg)
 
 Use **Price connections** for Wego. Approved partner integrations for Google results via SerpApi, Skyscanner and Agoda are optional. See [price sources and coverage](explorer/PROVIDERS.md). Availability depends on the route, provider and your access. Trips does not book or charge for travel.
 
-## Walk through the week
+## Follow a route through Vietnam
 
-![The sample Bangkok itinerary from river ferries to temples, neighbourhood walks and a day trip](docs/images/itinerary.jpg)
+![Vietnam itinerary with overnight stops in Hanoi, Huế and Hội An](docs/images/itinerary.jpg)
 
 Open **Itinerary** for the daily plan. **Travel guide** covers places to visit and weather. On Mac, explore a city in 3D or look for a walk around a landmark. Apple Maps coverage varies by location.
 
@@ -105,6 +121,6 @@ node mac/tests/packaged-service.mjs ../work/mac/Trips.app
 
 The build verifies pinned Node and Sparkle downloads, runs native tests and writes the Mac app and disk image to a fresh build directory under <code>../work/mac</code>. To build again, set <code>TRIPS_BUILD_DIR</code> to a new folder. [Mac build and release details](mac/README.md).
 
-For a temporary browser session, run `npm start` and open [the local planner](http://127.0.0.1:5173/). Browser mode keeps new data in memory and lacks native Apple Maps and update features. To try the fictional Bangkok example without an account, run `npm run screenshots` and open the address it prints.
+For a temporary browser session, run `npm start` and open [the local planner](http://127.0.0.1:5173/). Browser mode keeps new data in memory and lacks native Apple Maps and update features. To try the fictional Bangkok and Vietnam examples without an account, run `npm run screenshots` and open the address it prints.
 
 Trips is an independent project inspired by [OpenAI’s Trips demo](https://developers.openai.com/downloads/api-demos/trips.zip). See [credits, image sources and third-party notices](THIRD_PARTY.md).

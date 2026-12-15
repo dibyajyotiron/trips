@@ -139,22 +139,43 @@ export function RouteDetails({d,q}){
   </article>
  </section>
 }
-export function Cards({items,q,choose,keep,isKept,openCompare,back,again,spotlight,area,more,busy,initialOrder='fit',onOrder}){
- const [order,setOrder]=useState(initialOrder)
- const sorted=order==='fit'?items:[...items].sort((a,b)=>order==='distance'?(a.distanceKm??Infinity)-(b.distanceKm??Infinity):costs(b,q).count-costs(a,q).count)
+export function Cards({items,q,choose,keep,isKept,openCompare,back,again,spotlight,area,more,busy,initialOrder,onOrder}){
+ const isTour=d=>d.route?.bases?.length>1
+ const hasTours=items.some(isTour)
+ const preferTour=nights(q)>=14&&q.routeStyle!=='one'
+ const [requested,setOrder]=useState(initialOrder)
+ const totals=new Map(items.map(d=>[d,costs(d,q)]))
+ const hasTotal=items.some(d=>totals.get(d).complete)
+ const orders={
+  fit:()=>0,
+  tours:(a,b)=>Number(isTour(b))-Number(isTour(a)),
+  distance:(a,b)=>(a.distanceKm??Infinity)-(b.distanceKm??Infinity),
+  coverage:(a,b)=>totals.get(b).count/totals.get(b).rows.length-totals.get(a).count/totals.get(a).rows.length,
+  total:(a,b)=>{
+   const x=totals.get(a),y=totals.get(b)
+   // A low subtotal with an unknown flight or hotel is not a cheaper trip.
+   return x.complete&&y.complete?x.total-y.total:Number(y.complete)-Number(x.complete)
+  }
+ }
+ const choice=requested??(preferTour&&hasTours?'tours':'fit')
+ const order=choice==='tours'&&!hasTours||choice==='total'&&!hasTotal?'fit':choice
+ const sorted=order==='fit'?items:[...items].sort(orders[order])
  return <section className="stack fade shortlist">
  <div className="between readerTools"><button className="textLink" onClick={back}><ArrowLeft/>Edit search</button>{items.length>1&&<button className="textLink" onClick={openCompare}><Scales/>Compare trips</button>}</div>
  <div className="listTitle"><h2>{area?'Around '+area:'From '+(q.originName||q.origin)}</h2><p>{q.origin} · {timingLabel(q)} · {durationLabel(q)}</p></div>
  <div className="sortLine">
  <select value={order} aria-label="Sort destinations" onChange={e=>{setOrder(e.target.value);onOrder?.(e.target.value)}}>
   <option value="fit">Best match</option>
+  {hasTours&&<option value="tours">Multi-stop first</option>}
+  {hasTotal&&<option value="total">Lowest trip total</option>}
   {items.some(d=>d.distanceKm>0)&&<option value="distance">Nearest first</option>}
   <option value="coverage">Most prices found</option>
  </select>
  <small>{items.length} {items.length===1?'route':'routes'}</small>
  </div>
+ {order==='total'&&<small className="historyHint">Includes estimates. Trips with missing costs appear last.</small>}
  {sorted.map(d=>{
-  const c=costs(d,q)
+  const c=totals.get(d)
   return <div className="candidate" key={d.id} onMouseEnter={()=>spotlight(d)} onMouseLeave={()=>spotlight(null)} onFocus={()=>spotlight(d)} onBlur={()=>spotlight(null)}>
    <div className="postcard">
     <Cover d={d}/>

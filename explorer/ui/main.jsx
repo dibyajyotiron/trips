@@ -58,7 +58,8 @@ function Main(){
  }
  const action=useRef(),panel=useRef(),pending=useRef(),loginId=useRef(0),savedRef=useRef([]),identity=useRef(null)
  const origin=find(q.origin)||{id:q.origin,name:q.originName||q.origin,lng:30,lat:22,unmapped:true}
- const online=suppliers.some(s=>s.configured)
+ const connections=suppliers.filter(s=>s.configured).length
+ const online=connections>0
  const group=country=>(gateways[country]||[]).filter(d=>d.id!==q.origin)
  const setAccount=a=>{
    const previous=identity.current,changed=recordKey(previous)!==recordKey(a)
@@ -499,7 +500,7 @@ function Main(){
   </div>
   <Globe spotlight={spotlight} researching={!!checks.working||!!task&&task===jobs[0]} {...{origin,active,full,country,choose,showCost}} selected={pick} results={list} onFull={()=>setFull(!full)} onSearch={()=>setModal('country')}/>
   </div>
-  <footer><button onClick={()=>setModal('providers')}><PlugsConnected/>{online?suppliers.filter(v=>v.configured).length+' price connections':'Price connections'}</button>
+  <footer><button onClick={()=>setModal('providers')}><PlugsConnected/>{online?connections+(connections===1?' price connection':' price connections'):'Price connections'}</button>
   {checks.working&&checks.working!==active?.name&&<span className="backgroundLabel" role="status"><i/>Researching {checks.working}</span>}
   <button className="aboutTrips" onClick={()=>setModal('info')}><Info/>About Trips</button></footer>
   {!!message&&<div className="toast" role="alert"><span>{message}</span>{user?.signedIn&&!user.planEnabled&&<button className="textLink" onClick={()=>connect()}>Allow access</button>}<button aria-label="Dismiss" onClick={()=>setMessage('')}><X/></button></div>}

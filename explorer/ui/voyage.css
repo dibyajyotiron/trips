@@ -100,7 +100,7 @@ main{background:radial-gradient(ellipse at 74% 43%,#101a26a0,transparent 55%),#0
 .saved{padding:12px}.savedImage{width:104px;height:76px;border-radius:12px;flex:none}
 .saved button:nth-child(2){align-items:flex-start;flex-direction:column;text-align:left;flex:1;gap:5px}
 .swatch,.breakdown i{background:var(--swatch)}
-[data-cost=flight]{--swatch:#efc38b}[data-cost=hotel]{--swatch:#91becf}[data-cost=transit]{--swatch:#c3a9d9}[data-cost=transfer]{--swatch:#76baa7}[data-cost=food]{--swatch:#e79d7a}[data-cost=visa]{--swatch:#b0bd8c}
+[data-cost=flight]{--swatch:#efc38b}[data-cost=hotel]{--swatch:#91becf}[data-cost=transit]{--swatch:#c3a9d9}[data-cost=intercity]{--swatch:#7f9de2}[data-cost=transfer]{--swatch:#76baa7}[data-cost=food]{--swatch:#e79d7a}[data-cost=visa]{--swatch:#b0bd8c}
 .swatch{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:9px}
 .breakdown{display:flex;overflow:hidden;height:7px;gap:3px;border-radius:8px;margin:15px 0}
 .breakdown i{transition:width .5s}.dayPlan{position:relative;padding-left:45px}
