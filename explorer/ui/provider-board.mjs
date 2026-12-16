@@ -16,11 +16,13 @@ function identity(leg,offer) {
   const ids = (leg.flightNumbers || []).map(n => normal(n).replace(/[ -]/g, ''))
   const numbered = ids.length === leg.stops+1 && ids.every(n => /^(?:[A-Z][A-Z\d]|\d[A-Z]|[A-Z]{3})\d+[A-Z]?$/.test(n))
   const airlines = leg.airlines?.length ? leg.airlines : offer.airlines || []
+  const code = typeof leg.carrierCode==='string' ? normal(leg.carrierCode) : ''
   const via = connections(leg)
   const segments = leg.segments?.length && JSON.stringify(leg.segments.map(s=>
     [s.from,s.to,s.departure?.slice(0,16),s.arrival?.slice(0,16)]))
   const waits = leg.layovers?.map(l=>l.airport+'-'+l.minutes).join()
   return {ids:ids.join(),numbered,via:via.join(),complete:via.length===leg.stops,
+    code:/^(?:[A-Z][A-Z\d]|\d[A-Z])$/.test(code) ? code : '',nonstop:leg.stops===0,
     airline:airlines.length===1 ? normal(airlines[0]) : '',segments,waits}
 }
 
@@ -41,9 +43,15 @@ function compatible(a,b) {
     if (leg.segments && other.segments && leg.segments!==other.segments) return false
     if (leg.waits && other.waits && leg.waits!==other.waits) return false
     if (leg.ids && other.ids && leg.ids!==other.ids) return false
-    if (sameSiteId || (leg.numbered && other.numbered)) return true
-    // With no flight numbers require one matching carrier and every stopover.
-    return leg.complete && other.complete && leg.airline && leg.airline===other.airline
+    if (leg.numbered && other.numbered) return true
+    const bothCoded = leg.code && other.code
+    if (bothCoded && leg.code!==other.code) return false
+    if (sameSiteId) return true
+    if (!leg.complete || !other.complete) return false
+    // One explicit carrier code identifies a nonstop carrier across marketing
+    // names. On connections it can describe only the first segment.
+    if (leg.nonstop && other.nonstop && bothCoded) return true
+    return leg.airline && leg.airline===other.airline
   })
 }
 
@@ -86,7 +94,7 @@ export function groupFlights(quotes) {
     const time = schedule(quote)
     const legs = (quote.legs || []).map(l=>identity(l,quote))
     const id = quote.scheduleId, site = siteName(quote)
-    const known = id || legs.every(l => l.numbered || (l.airline && l.complete))
+    const known = id || legs.every(l => l.numbered || (l.complete && (l.airline || (l.nonstop && l.code))))
     const key = time && known ? time : Symbol()
     if (!buckets.has(key)) buckets.set(key,new Map())
     const bucket = buckets.get(key)

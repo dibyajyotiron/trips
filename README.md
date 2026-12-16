@@ -29,7 +29,7 @@ The screenshots show the real planner with fictional traveller details, airlines
 
 ## Install
 
-**[Download Trips 2.6.0 for Mac](https://github.com/dibyajyotiron/trips/releases/download/v2.6.0/Trips-2.6.0.dmg)** · [All releases](https://github.com/dibyajyotiron/trips/releases) · Apple silicon · macOS Sonoma 14 or later
+**[Download Trips 2.6.1 for Mac](https://github.com/dibyajyotiron/trips/releases/download/v2.6.1/Trips-2.6.1.dmg)** · [All releases](https://github.com/dibyajyotiron/trips/releases) · Apple silicon · macOS Sonoma 14 or later
 
 1. Quit any older copy of Trips. Open the release’s **.dmg** and drag **Trips** to Applications. Open it from there.
 2. Go straight to **Flights** without signing in. For trip planning, choose **Sign in with ChatGPT**, review the request in your browser, then return to Trips. Research requires an eligible account with plan access enabled. No OpenAI API key is needed.
@@ -81,10 +81,10 @@ Open **Flights** to compare economy fares without creating a trip. From a trip�
 ![A sample seven-by-seven date grid for two adults. The lowest fictional return price is highlighted in mint.](docs/images/flight-matrix.jpg)
 
 1. Choose **One way**, **Round trip** or **Multi-city**. Pick your airports by city or code. The booking market follows the first departure airport unless you choose another country. You can set the currency independently.
-2. On a one-way or round-trip search, tick **Add nearby airports** under **From**, **To** or both. For example, if you can land at either London Heathrow or Gatwick, select Heathrow and tick the box under **To**. Check the airport codes returned for your search and allow for the cost of getting into town.
+2. On a one-way or round-trip search, tick **Add nearby airports** under **From**, **To** or both. For example, if you can land at either London Heathrow or Gatwick, select Heathrow and tick the box under **To**. Expand the airport list under the provider prices to see which routes Wego has checked. Each row opens that exact airport pair in Google Flights. Allow for the cost of getting into town.
 3. Pick **Exact**, **Around**, **Between** or **After**. Choosing **Around** and **± 3 days** in both directions gives up to 49 date pairs. Past dates drop out.
 4. Select **Compare fares** for one itinerary or **Scan** for flexible dates. Click a date in the grid to see its flights. Trips can check Google Flights for that date as the Wego scan continues. Choose **Check sellers** after a scan for a deeper look.
-5. Tick **Direct flights only** to compare nonstops across the calendar. Use the filters to limit stops, connection airports, layover length, departure and arrival times, airlines, baggage or the group price. Choose **Cheapest**, **Fastest**, **Fewest stops** or **Departure** to order the results.
+5. Tick **Direct flights only** before searching to request nonstops from Google Flights. Changing it after a search filters prices already loaded. Use the filters to limit stops, connection airports, layover length, departure and arrival times, airlines, baggage or the group price. Choose **Cheapest**, **Fastest**, **Fewest stops** or **Departure** to order the results.
 6. Open **Flight details** or expand the price comparison to see each leg and the sellers for that schedule. Check the airports, local times, aircraft and bag allowances where available. **≈** marks a group estimate calculated from the per-adult price.
 
 Public Wego and Google Flights searches work without signing in. Skyscanner opens the regional search unless you have approved partner access for in-app pricing. Availability varies by route. See [what each site returns](explorer/PROVIDERS.md) for nearby airport coverage, partner fees and multi-city searches.

@@ -157,6 +157,35 @@ function alternativesFor(trip,nearby){
  return [...pairs.values()]
 }
 
+const wegoSource=data=>data?.sources?.find(s=>s.id==='wego')
+const throttled=data=>data?.status===429||!!data?.wegoWaitMs||
+ /rate.?limit|too many|paus(?:e|ed)|throttl/i.test(wegoSource(data)?.note||'')
+const timedOut=error=>error?.status?[408,504].includes(error.status):
+ error?.name==='TimeoutError'||/timed? ?out|timeout/i.test(error?.message||'')
+const stopsScan=error=>[400,401,403,408,429,503].includes(error.status)||!error.status
+function googleFilters(draft){
+ const stops=draft?.filters?.stops
+ return stops?.length===1&&stops[0]===0?{nonstop:true}:{}
+}
+
+// A Google group lists candidate airports. Only a Wego response for an
+// individual pair can mark that pair checked, even when no fare was found.
+function airportProgress(trip,prior,guide,pair,data){
+ const status=wegoSource(data)?.status
+ const checked=status==='ok'||status==='empty'||!status&&data?.quotes?.length
+ const keep=(!pair||!checked)&&(prior?.checkedPairs?.length||prior?.alternatives?.length)
+ const nearby=(keep?prior:guide)||prior||{
+  origins:[trip.origin],destinations:[trip.destination],alternatives:[],
+  unresolved:[trip.nearOrigin&&trip.origin,trip.nearDestination&&trip.destination].filter(Boolean)
+ }
+ const checkedPairs=prior?.checkedPairs||[],failedPairs=prior?.failedPairs||[]
+ const progress={...nearby,checkedPairs,failedPairs}
+ if(!pair)return progress
+ const {origin,destination}=pair
+ const key=checked?'checkedPairs':'failedPairs'
+ return {...progress,[key]:[...progress[key],{origin,destination}]}
+}
+
 // One in-memory queue shared across tabs. A cancelled job never publishes a
 // late result, even after signing out or reusing the very same dates.
 export function createFlightScans(send=api){
@@ -197,6 +226,29 @@ export function createFlightScans(send=api){
   pending=pending.filter(task=>!matches(task))
   pending.splice(first,0,...selected)
  }
+ function queueAlternatives(row,trip,nearby){
+  if(!row||row.stopped||row.controller.signal.aborted)return 0
+  const extras=alternativesFor(trip,nearby)
+  if(!extras.length)return 0
+  const key=cellKey(trip)
+  // When other providers already show a nonstop, compare that airport
+  // first. Keep the guide's order for ties and still check every pair.
+  if(googleFilters(row.draft).nonstop){
+   const direct=new Set()
+   for(const q of row.items[key]?.live?.quotes||[]){
+    const leg=q.legs?.[0]
+    if(leg&&q.legs.every(l=>l.stops===0))direct.add(leg.from+leg.to)
+   }
+   const known=p=>Number(direct.has(p.origin+p.destination))
+   extras.sort((a,b)=>known(b)-known(a))
+  }
+  // Only follow server-approved airport pairs. The API independently
+  // verifies each requested pair against the same provider list.
+  for(const alternative of extras)pending.push({row,mode:'live',group:[trip],alternative})
+  if(row.focused===key)prioritize(row,key)
+  replace(row,{busy:true,total:row.total+extras.length})
+  return extras.length
+ }
 
  // A single public Google check follows the traveller's explicit choice.
  // Never fetch a page just because a newly returned fare became cheapest.
@@ -226,15 +278,19 @@ export function createFlightScans(send=api){
  // each provider as it finishes, still respecting cancellation and job ownership.
  async function prices(row,trip,current,signal){
   const key=cellKey(trip), {partners,sites,cursor}=row.channels
+  const near=trip.nearOrigin||trip.nearDestination
   const responses=new Map()
+  let serviceError
   const request=async id=>{
    const partner=id==='partners'
-   const body={...trip,...(row.scan&&{scan:true}),...(!partner&&{provider:id}),...(cursor&&{cursor})}
+   const body={...trip,...(row.scan&&{scan:true}),...(!partner&&{provider:id}),
+    ...(id==='google'&&googleFilters(row.draft)),...(cursor&&{cursor})}
    let data
    try{
     data=await send(partner?'/api/flights':'/api/flights/public',body,signal)
    }catch(e){
     if(signal.aborted||!current())return
+    if(id==='wego'&&near&&stopsScan(e)&&!timedOut(e)&&e.status!==429)serviceError=e
     data={sources:(partner?partners:[id]).map(site=>({id:site,name:site,status:'error',note:e.message})),quotes:[],status:e.status}
    }
    if(signal.aborted||!current())return
@@ -245,9 +301,12 @@ export function createFlightScans(send=api){
    // the selected-day Google worker, without overwriting primary seller links.
    const items=current().items,prior=items[key]?.live
    const sources=mergeSources(prior?.sources,data.sources)
+   const track=wego&&!cursor&&(trip.nearOrigin||trip.nearDestination)
+   const nearby=track?airportProgress(trip,prior?.nearby,data.nearby,trip,data):
+    google&&data.nearby?airportProgress(trip,prior?.nearby,data.nearby):prior?.nearby
    const live={...prior,sources,quotes:mergeQuotes(prior?.quotes,offers),
     checkedSellers:[...new Set([...(prior?.checkedSellers||[]),...(seller&&offers.length?[seller]:[])])],
-    ...(data.nearby&&(wego||!prior?.nearby)&&{nearby:data.nearby}),
+    ...(nearby&&{nearby}),
     ...(google&&{googleChecked:true,googleSearchUrl:data.searchUrl||sources.find(s=>s.id==='google')?.searchUrl}),
     ...(wego&&{
      sellerNote:seller ? offers.length+' '+(offers.length===1?'price':'prices')+' from '+seller : '',
@@ -262,26 +321,26 @@ export function createFlightScans(send=api){
   }
   if(!row.channels.batch)await Promise.all([...(partners.length?['partners']:[]),...sites].map(request))
   if(signal.aborted||!current())return
+  if(serviceError)throw serviceError
   const snapshot=()=>current().items[key].live
   const result=responses.get('wego')
   let wegoWaitMs=Math.max(responses.get('partners')?.wegoWaitMs||0,result?.wegoWaitMs||0)||undefined
-  const issue=result?.sources?.find(s=>s.id==='wego')
+  const issue=wegoSource(result)
   // Only the public Wego client returns a wait after an actual throttle.
   // The signed-in connection may instead preannounce a future quota window.
-  const pause=result?.status===429||result?.status===408||!!result?.wegoWaitMs||
-   issue?.status==='error'&&/timed? ?out|timeout|paused|rate limit/i.test(issue.note||'')
-  const extras=cursor||row.channels.batch||pause?[]:alternativesFor(trip,result?.nearby)
-  if(extras.length){
-   // Only follow server-approved airport pairs. The API independently
-   // verifies each requested pair against the same provider list.
-   for(const alternative of extras)pending.push({row,mode:'live',group:[trip],alternative})
-   if(current().focused===key)prioritize(row,key)
-   replace(row,{total:current().total+extras.length})
+  const pause=throttled(result)||!near&&timedOut({status:result?.status,message:issue?.note})
+  const expand=result&&near&&!cursor&&!row.channels.batch&&!pause
+  const extras=expand?queueAlternatives(current(),trip,snapshot().nearby):0
+  if(expand&&!extras&&row.scan&&row.focusGoogle&&!snapshot().googleChecked&&
+     (!result.nearby||snapshot().nearby.failedPairs.length)){
+   // The independent Google worker can still deliver the server's airport
+   // list after the primary Wego request failed before returning its list.
+   replace(row,{awaitingGuide:[...(current().awaitingGuide||[]),key]})
   }
   // A public Wego results page generally contains only the cheapest seller
   // on each flight. Expand two other sellers automatically on a single
   // date. Checking all the others is an explicit, cancellable action.
-  if(!cursor&&!row.scan&&!extras.length&&sites.includes('wego')&&!wegoWaitMs&&!pause){
+  if(!cursor&&!row.scan&&!extras&&sites.includes('wego')&&!wegoWaitMs&&!pause){
    const base=snapshot()
    const known=new Set(base.quotes.filter(v=>v.provider==='Wego').map(v=>v.seller))
    const remaining=(base.sellers||[]).filter(s=>!base.checkedSellers?.includes(s.name))
@@ -335,19 +394,22 @@ export function createFlightScans(send=api){
     const [trip]=group,[key]=keys
     let data
     try{
-     data=await Promise.race([send('/api/flights/public',{...trip,provider:'google'},signal),stopped])
+     const body={...trip,provider:'google',...googleFilters(current().draft)}
+     data=await Promise.race([send('/api/flights/public',body,signal),stopped])
     }catch(e){
      data={sources:[{id:'google',name:'Google Flights',status:'error',note:e.message}]}
     }
     if(signal.aborted||!current())return
     const source=data.sources?.find(s=>s.id==='google')||{id:'google',name:'Google Flights',status:'empty'}
     const fresh=(data.quotes||[]).filter(v=>v.sourceType==='public'&&['Google','Google Flights'].includes(v.provider)&&validOffer(v,trip))
-    const {items}=current(),prior=items[key]?.live
+    const {items,awaitingGuide}=current(),prior=items[key]?.live
     const live={...prior,quotes:mergeQuotes(prior?.quotes,fresh),googleChecked:true,
-     googleSearchUrl:data.searchUrl||source.searchUrl,nearby:prior?.nearby||data.nearby,
+     googleSearchUrl:data.searchUrl||source.searchUrl,
+     ...(data.nearby&&{nearby:airportProgress(trip,prior?.nearby,data.nearby)}),
      sources:mergeSources(prior?.sources,[source])}
     replace(row,{items:{...items,[key]:{...items[key],live}},
      ...(source.status==='unavailable'&&{focusGoogle:false})})
+    if(awaitingGuide?.includes(key))queueAlternatives(current(),trip,live.nearby)
     return
    }
    const path=web?'/api/flights/research':'/api/flights'
@@ -368,10 +430,8 @@ export function createFlightScans(send=api){
      const prior=items[key].live
      const extra=quotes.filter(v=>v.provider==='Wego'&&v.sourceType==='public'&&
       v.legs[0].from===alternative.origin&&v.legs[0].to===alternative.destination)
-     const live={...prior,quotes:mergeQuotes(prior.quotes,extra)}
-     if(prior.nearby&&data.sources?.some(s=>s.status==='error'||s.status==='unavailable')){
-      live.nearby={...prior.nearby,failed:[...(prior.nearby.failed||[]),alternative]}
-     }
+     const live={...prior,quotes:mergeQuotes(prior.quotes,extra),
+      nearby:airportProgress(trip,prior.nearby,null,alternative,data)}
      if(extra.length)live.sources=mergeSources(prior.sources,[{id:'wego',name:'Wego',kind:'flight',status:'ok'}])
      items[key]={...items[key],live}
     }else if(web||!row.channels)items[key]={...items[key],error:'',[mode]:{quotes,sources:web?[]:data.sources||[]}}
@@ -382,8 +442,7 @@ export function createFlightScans(send=api){
    ])).values()]:current().listings
    replace(row,{items,sources,listings})
    const connected=(data.sources||[]).filter(s=>s.status!=='unconfigured')
-   if(data.pause||alternative&&(data.wegoWaitMs||connected.some(s=>s.status==='error'&&
-    !/no matching|could not return matching|has not returned fares/i.test(s.note||'')))){
+   if(data.pause||alternative&&throttled(data)){
     replace(row,{error:'Wego paused further checks. Prices already found are still available.'})
     cancel(row.id,true)
    }else if(!web&&connected.length&&connected.every(s=>s.status==='error'||s.status==='unavailable')&&
@@ -394,9 +453,18 @@ export function createFlightScans(send=api){
   }catch(e){
    if(signal.aborted||!current())return
    const items={...current().items}
+   if(alternative){
+    const [key]=keys,prior=items[key].live
+    const live={...prior,nearby:airportProgress(group[0],prior.nearby,null,alternative)}
+    items[key]={...items[key],live}
+    if(timedOut(e)){
+     replace(row,{items})
+     return
+    }
+   }
    for(const key of keys)items[key]={...items[key],error:e.message}
    replace(row,{items,error:e.message})
-   if([400,401,403,408,429,503].includes(e.status)||!e.status)cancel(row.id,true)
+   if(stopsScan(e))cancel(row.id,true)
   }finally{
    signal.removeEventListener('abort',release)
    if(google&&!signal.aborted&&current())replace(row,{googleChecking:[],googleController:null})

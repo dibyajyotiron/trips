@@ -141,18 +141,71 @@ test('untrusted links never leave the server, and response text or mismatched se
   }
 })
 
-test('grid lookups use early prices, no seller or nonstop calls, and pagination is never implicit',async () => {
-  const m = mock(created,{...result,status:'incomplete',pollAgainInSeconds:6,metadata:{...result.metadata,hasMore:true}})
+test('grid lookups preserve early prices and wait before checking nonstops, without pagination or seller calls',async () => {
+  const m = mock(created,{...result,status:'incomplete',pollAgainInSeconds:6,metadata:{...result.metadata,hasMore:true}},
+    {...result,trips:[]})
   const out = await m.run({...trip,scan:true})
   assert.equal(out.quotes.length,1)
   assert.equal(out.cursor,undefined)
   assert.equal(out.sellers,undefined)
-  assert.equal(m.calls.length,2)
+  assert.equal(m.calls.length,3)
+  assert.deepEqual(m.delays,[5000,6000])
+  assert.deepEqual(m.calls[2].args.filters,{stops:[0]})
+  assert.equal(m.calls[2].args.page,1)
   assert.match(out.note,/Early/)
   const cold = mock()
   assert.equal((await cold.run({...trip,tripType:'multi',end:year+'-01-28',secondOrigin:'LHR',secondDestination:'HKG'})).status,'unavailable')
   assert.equal((await cold.run({...trip,origin:'invalid'})).status,'error')
   assert.equal(cold.calls.length,0)
+})
+
+test('a cheaper carrier can appear after another nonstop on a full or still-settling page',async()=>{
+  const nonstop=(airlineCode,flightNumber,pricePerPerson)=>({...item,tripId:airlineCode,pricePerPerson,
+    legs:[{...leg,stopsCount:0,stopoverAirports:[],airlineCode,flightNumber}]})
+  const existing=nonstop('EX','110',250),late=nonstop('3L','167',200)
+  const supplemental={...result,trips:[late,existing,{...item,tripId:'ignored',pricePerPerson:50}]}
+  const full={...result,trips:[existing,...Array.from({length:49},(_,i)=>({...item,tripId:'c'+i}))],
+    metadata:{...result.metadata,hasMore:true,totalCandidates:85}}
+  for(const scan of [true,false]){
+    const m=mock(created,full,supplemental)
+    const out=await m.run({...trip,scan})
+    assert.equal(m.calls.length,3)
+    assert.deepEqual(m.calls[2].args.filters,{stops:[0]})
+    assert.equal(m.calls[2].args.searchId,'sample')
+    assert.equal(out.totalCandidates,85)
+    assert.equal(out.quotes.length,51)
+    assert.deepEqual(out.quotes[0].legs[0].flightNumbers,['3L 167'])
+    assert.equal(out.quotes[0].total,400)
+    assert.equal(out.quotes[1].total,500)
+  }
+  const m=mock(created,{...result,status:'incomplete',pollAgainInSeconds:7,trips:[existing]},supplemental)
+  const out=await m.run({...trip,scan:true})
+  assert.deepEqual(m.delays,[5000,7000])
+  assert.deepEqual(out.quotes.map(q=>q.total),[400,500])
+  assert.match(out.note,/Early/)
+})
+
+test('optional nonstop scan respects backoff, cancellation, invalid waits and the three-call limit',async()=>{
+  const early={...result,status:'incomplete',pollAgainInSeconds:5}
+  for(const bad of [new Error('network error'),new Response(null,{status:429}),
+    {...result,search:{...result.search,id:'wrong-search'}}]){
+    const m=mock(created,early,bad)
+    const out=await m.run({...trip,scan:true})
+    assert.equal(m.calls.length,3)
+    assert.equal(out.status,'ok')
+    assert.equal(out.quotes[0].total,602.5)
+    if(bad.status===429)assert(out.wegoWaitMs>0)
+  }
+  const invalid=mock(created,{...early,pollAgainInSeconds:61})
+  assert.equal((await invalid.run({...trip,scan:true})).quotes.length,1)
+  assert.equal(invalid.calls.length,2)
+  const busy=mock(created,{...early,trips:[]},{...result,metadata:{...result.metadata,hasMore:true}})
+  assert.equal((await busy.run({...trip,scan:true})).quotes.length,1)
+  assert.equal(busy.calls.length,3)
+  const cancelled=mock(created,early),controller=new AbortController()
+  await assert.rejects(cancelled.run({...trip,scan:true},{signal:controller.signal,
+    pause:async()=>{if(cancelled.calls.length===2)controller.abort()}}),{name:'AbortError'})
+  assert.equal(cancelled.calls.length,2)
 })
 
 test('stopping, HTTP 429 and optional nonstop failures do not trigger retries or discard a good page',async () => {

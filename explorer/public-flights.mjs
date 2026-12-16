@@ -45,7 +45,8 @@ export async function publicFlightPrices(input, signal, {run, resolve=resolveAir
   const pair=alternative!=null&&nearby?.alternatives.find(v=>v.origin===alternative.origin&&v.destination===alternative.destination)
   if(alternative!=null&&!pair)reject()
   const query=pair?{...trip,...pair}:trip
-  const opts={signal,cursor,...(id==='google'&&nearby&&{origins:nearby.origins,destinations:nearby.destinations})}
+  const opts={signal,cursor,...(id==='google'&&input.nonstop===true&&{nonstop:true}),
+    ...(id==='google'&&nearby&&{origins:nearby.origins,destinations:nearby.destinations})}
   const {quotes=[], note, status, wegoWaitMs, cursor:next, sellers, totalCandidates, searchUrl} = await lookup(query,opts)
   signal?.throwIfAborted()
   const rows = quotes.filter(v => v.sourceType === 'public' && v.provider?.toLowerCase().split(' ')[0] === id)

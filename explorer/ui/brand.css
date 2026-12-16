@@ -5,8 +5,8 @@
   vertical-align: middle;
   flex: none;
   border-radius: 23%;
-  color: #214469;
-  background-color: #d7ecff;
+  color: var(--ink, #f5f4f0);
+  background-color: var(--fx-edge, #354051);
   font-weight: 700;
   letter-spacing: -.02em;
   overflow: hidden;

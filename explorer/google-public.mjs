@@ -25,10 +25,10 @@ function airportGroups(trip,{origins,destinations}) {
 }
 
 export function googleFlightSearchUrl(trip,options={}) {
-  return encodeSearch(trip,airportGroups(trip,options))
+  return encodeSearch(trip,airportGroups(trip,options),options.nonstop === true)
 }
 
-function encodeSearch(trip,groups) {
+function encodeSearch(trip,groups,nonstop) {
   if (!groups) return
   const {origin, destination, start, end, adults = 1, currency = 'INR',
     tripType = 'return', returnAirport = destination, secondOrigin, secondDestination} = trip
@@ -40,9 +40,10 @@ function encodeSearch(trip,groups) {
       !airport(currency) || (!one && (!airport(from) || !airport(to) || from === to || !validDate(end) ||
       end < start || (tripType === 'return' && start === end)))) return
   // Share links repeat origin and destination fields within one dated leg.
-  // Five choices per side keep each leg at or below 82 bytes.
+  // Field 5 value 1 requests nonstop flights. Five choices per side keep
+  // each leg at or below 84 bytes even with the stop constraint.
   const leg = (date, a, b) => {
-    const data = '\x12\x0a' + date + a.map(v=>'\x6a\x05\x12\x03'+v).join('') +
+    const data = '\x12\x0a' + date + (nonstop ? '\x28\x01' : '') + a.map(v=>'\x6a\x05\x12\x03'+v).join('') +
       b.map(v=>'\x72\x05\x12\x03'+v).join('')
     return '\x1a' + String.fromCharCode(data.length) + data
   }
@@ -78,20 +79,38 @@ function matchesForm(html, trip) {
 function listings(html,trip,groups) {
   const marker = "AF_initDataCallback({key: 'ds:1',"
   const header = html.indexOf(marker)
-  if (header < 0) return []
+  if (header < 0) return
   const begin = html.indexOf('data:[',header)
   const end = html.indexOf(', sideChannel:',begin)
-  if (begin < 0 || begin-header > 200 || end <= begin || end-begin > 2_000_000) return []
+  if (begin < 0 || begin-header > 200 || end <= begin || end-begin > 2_000_000) return
   const data = JSON.parse(html.slice(begin+5,end))
   const expected = [groups]
   if (trip.tripType === 'return') expected.push([groups[1],groups[0]])
   const routes = data?.[1]
-  const matches = (codes,places) => Array.isArray(places) && places.length === codes.length &&
-    codes.every(code=>places.some(place=>place?.[0] === code))
-  if (!Array.isArray(routes) || routes.length !== expected.length ||
-      !expected.every((pair,i) => pair.every((codes,j) => matches(codes,routes[i]?.[j]?.[0])))) return []
+  if (!Array.isArray(routes) || routes.length !== expected.length) return
+  // Google can omit airports from a multi-airport search. Narrow to the
+  // returned subset, never broaden it. Check each itinerary against this
+  // subset as well, so an omitted or unexpected airport cannot be priced.
+  const outbound = []
+  for (const [i,pair] of expected.entries()) {
+    for (const [j,codes] of pair.entries()) {
+      // The public page can wrap each airport with a display name and
+      // city metadata, or give a single compact list of airport keys.
+      // Validate the entire side, including any additional entries.
+      const side = routes[i]?.[j]
+      if (!Array.isArray(side) || !side.length || side.length > codes.length) return
+      const compact = side.length === 1 && Array.isArray(side[0]) &&
+        side[0].every(place=>Array.isArray(place) && airport(place[0]))
+      const places = compact ? side[0] : side.map(place=>Array.isArray(place) && place[0])
+      if (!places.length || places.length > codes.length) return
+      const actual = places.map(place=>Array.isArray(place) && place[0])
+      if (new Set(actual).size !== actual.length || !actual.every(code=>codes.includes(code))) return
+      if (i === 0) outbound.push(actual)
+    }
+  }
   // Google's initial page separates top picks and other available flights.
-  return [data[2]?.[0],data[3]?.[0]].flatMap(rows => Array.isArray(rows) ? rows : [])
+  const rows = [data[2]?.[0],data[3]?.[0]].flatMap(batch => Array.isArray(batch) ? batch : [])
+  return {rows,outbound}
 }
 
 function local(date,time) {
@@ -135,17 +154,19 @@ function schedule(info,trip,[origins,destinations]) {
     segments,{connections})
 }
 
-function publicQuotes(html,trip,url,groups) {
+function publicQuotes(html,trip,url,groups,nonstop) {
   if (!matchesForm(html,trip)) return []
   const {origin,destination,start,end,tripType,currency,adults} = trip
   const oneWay = tripType === 'oneway', checkedAt = new Date().toISOString()
   const quotes = [], seen = new Set()
-  for (const row of listings(html,trip,groups)) {
+  const listed = listings(html,trip,groups)
+  if (!listed) return []
+  for (const row of listed.rows) {
     const price = row?.[1]?.[0], total = price?.[1]
     if (!Array.isArray(price) || price[0] != null || !Number.isSafeInteger(total) || total < 1 ||
         row?.[4]?.[6]?.[1] !== adults) continue
-    const leg = schedule(row[0],trip,groups)
-    if (!leg) continue
+    const leg = schedule(row[0],trip,listed.outbound)
+    if (!leg || (nonstop && leg.stops !== 0)) continue
     const key = JSON.stringify([leg,total])
     if (seen.has(key)) continue
     seen.add(key)
@@ -180,9 +201,9 @@ async function readPage(response) {
 
 // A single explicit check, never a date scan. Do not follow redirects, retain
 // cookies, retry a refusal or fall back to a different market or route.
-export async function googlePublicFares(trip, {fetchImpl=fetch,signal,origins,destinations}={}) {
+export async function googlePublicFares(trip, {fetchImpl=fetch,signal,origins,destinations,nonstop=false}={}) {
   const groups = airportGroups(trip,{origins,destinations})
-  const url = encodeSearch(trip,groups)
+  const url = encodeSearch(trip,groups,nonstop === true)
   if (!url || trip.scan || !['oneway','return'].includes(trip.tripType) ||
       (trip.tripType === 'return' && trip.returnAirport && trip.returnAirport !== trip.destination))
     return {status:'unavailable',quotes:[],note:'Choose one date for a one-way or round-trip search.'}
@@ -192,7 +213,7 @@ export async function googlePublicFares(trip, {fetchImpl=fetch,signal,origins,de
       cache:'no-store',headers:{accept:'text/html'},signal:signal ? AbortSignal.any([signal,timeout]) : timeout})
     const html = await readPage(response)
     if (response.status === 429) return {status:'unavailable',searchUrl:url,quotes:[],note:'Google Flights paused requests. Try again later.'}
-    const quotes = html ? publicQuotes(html,trip,url,groups) : []
+    const quotes = html ? publicQuotes(html,trip,url,groups,nonstop === true) : []
     if (quotes.length) return {status:'ok',searchUrl:url,quotes,note:trip.tripType === 'oneway' ?
       'Initial Google Flights listings for your group. Recheck the final price.' :
       'Outbound previews. Choose a return flight to confirm each fare.'}

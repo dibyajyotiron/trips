@@ -33,7 +33,7 @@ function flight(total=1200) {
     'CCU',[2038,1,20],[16],'DXB',[2038,1,21],[null,15],585]
   return [info,[[null,total],'secret-token'],null,null,[null,null,null,null,1,null,[null,2]]]
 }
-function page(top=[flight()], other=[], round=false, {origins=['CCU'],destinations=['DXB']}={}) {
+function page(top=[flight()], other=[], round=false, {origins=['CCU'],destinations=['DXB'],header}={}) {
   const chosen = (type,text) => '<span aria-label="Change ' + type + '."></span><span><span>' + text + '</span></span>'
   const side = codes => [codes.map(code=>[code,0])]
   const routes = [[side(origins),side(destinations)]]
@@ -45,7 +45,7 @@ function page(top=[flight()], other=[], round=false, {origins=['CCU'],destinatio
     '<input value="Wed, Jan 20" placeholder="Departure">' +
     (round ? '<input value="Wed, Jan 27" placeholder="Return">' : '') +
     "<script>AF_initDataCallback({key: 'ds:1', hash: '1', data:" +
-    JSON.stringify([null,routes,[top],[other]]) + ', sideChannel:{}})</script>'
+    JSON.stringify([null,header??routes,[top],[other]]) + ', sideChannel:{}})</script>'
 }
 const response = body => new Response(body,{headers:{'Content-Type':'text/html; charset=utf-8'}})
 const read = (body,search=trip) => googlePublicFares(search,{fetchImpl:async()=>response(body)})
@@ -157,6 +157,48 @@ function nearbyFlight(from,to,total) {
 function decode(url) {
   return Buffer.from(new URL(url).searchParams.get('tfs'),'base64url').toString('latin1')
 }
+
+function detailedSide(codes) {
+  const cities={CCU:'Kolkata',RDP:'Durgapur',DXB:'Dubai',AUH:'Abu Dhabi',SHJ:'Sharjah'}
+  return codes.map(code=>[[code,0],cities[code]+' Airport',['city',cities[code]]])
+}
+
+test('detailed Google airport headers yield the same exact and nearby prices as compact headers',async()=>{
+  const rows=[flight(),nearbyFlight('CCU','AUH',810),nearbyFlight('RDP','AUH',720),nearbyFlight('CCU','SHJ',550)]
+  for(const [query,origins,destinations,expected] of [
+    [trip,['CCU'],['DXB'],[1200]],
+    [{...trip,nearDestination:true},['CCU'],['DXB','AUH'],[810,1200]],
+    [grouped,['CCU','RDP'],['DXB','AUH'],[720,810,1200]]
+  ]){
+    const run=async options=>{
+      const html=page(rows,[],false,options)
+      const {quotes}=await googlePublicFares(query,{...choices,fetchImpl:async()=>response(html)})
+      return quotes.map(v=>[v.total,v.legs[0].from,v.legs[0].to])
+    }
+    const detailed=await run({header:[[detailedSide(origins),detailedSide(destinations)]]})
+    assert.deepEqual(detailed.map(v=>v[0]),expected)
+    assert.deepEqual(detailed,await run({origins,destinations}))
+  }
+})
+
+test('Google validates all entries on both sides of each detailed route header',async()=>{
+  const query={...back,nearOrigin:true,nearDestination:true}
+  const run=header=>googlePublicFares(query,{...choices,
+    fetchImpl:async()=>response(page([flight()],[],true,{header}))})
+  const routes=()=>[
+    [detailedSide(['CCU']),detailedSide(['DXB'])],
+    [detailedSide(['DXB']),detailedSide(['CCU'])]
+  ]
+  assert.equal((await run(routes())).quotes.length,1)
+  for(const direction of [0,1])for(const end of [0,1]){
+    const valid=routes()[direction][end][0]
+    for(const bad of [[['MEL',0],'Other',['city','Other']],valid,null,[],{},['AUH',0],[[null,0]]]){
+      const header=routes()
+      header[direction][end].push(bad)
+      assert.deepEqual((await run(header)).quotes,[],JSON.stringify(header))
+    }
+  }
+})
 test('Google includes repeated airport fields on the enabled side of one search, reversed on a return', () => {
   assert.equal(googleFlightSearchUrl(trip,choices),oneWayUrl)
   // Never trust arrays supplied in a client request.
@@ -216,4 +258,43 @@ test('reject invalid or oversized airport groups without sending the request',as
     assert.equal(result.status,'unavailable')
   }
   assert.equal(count,0)
+})
+
+test('nonstop Google share links constrain each leg and retain the resolved airports',()=>{
+  const one=decode(googleFlightSearchUrl(trip,{nonstop:true}))
+  assert.equal(one,'\x1a\x1c\x12\x0a'+trip.start+'\x28\x01'+decode(oneWayUrl).slice(14))
+  const both=decode(googleFlightSearchUrl({...back,...grouped,tripType:'return'},{...choices,nonstop:true}))
+  assert.match(both,/^\x1a\x31\x12\x0a2038-01-20\x28\x01.*CCU.*RDP.*DXB.*AUH.*SHJ\x1a\x31\x12\x0a2038-01-27\x28\x01.*DXB.*AUH.*SHJ.*CCU.*RDP/s)
+  assert.equal(googleFlightSearchUrl({...trip,nonstop:true}),oneWayUrl)
+  assert.equal(googleFlightSearchUrl(trip,{nonstop:false}),oneWayUrl)
+})
+
+test('Google retains nonstop 3L 167 to AUH when the response covers a subset of Dubai airports',async()=>{
+  const direct=nearbyFlight('CCU','AUH',1000)
+  const part=leg('CCU','AUH','167')
+  part[22]=['3L',167]
+  direct[0][0]='3L'
+  direct[0][1]=['Example Air']
+  direct[0][2]=[part]
+  direct[0][7]=[2038,1,20]
+  direct[0][8]=[19,25]
+  direct[0][9]=295
+  const query={...trip,nearDestination:true}
+  const options={destinations:['DXB','SHJ','AUH','FJR'],nonstop:true}
+  const run=(destinations,detailed=false)=>googlePublicFares(query,{...options,fetchImpl:async()=>response(
+    page([flight(500)],[direct,nearbyFlight('CCU','SHJ',200)],false,
+      detailed?{header:[[detailedSide(['CCU']),detailedSide(destinations)]]}:{destinations}))})
+  const result=await run(['AUH','DXB','SHJ'])
+  assert.equal(result.searchUrl,googleFlightSearchUrl(query,options))
+  assert.equal(result.quotes.length,1)
+  const [q]=result.quotes
+  assert.equal(q.destination,'DXB')
+  assert.equal(q.legs[0].to,'AUH')
+  assert.equal(q.legs[0].stops,0)
+  assert.deepEqual(q.legs[0].flightNumbers,['3L 167'])
+  assert.deepEqual((await run(['DXB','AUH'],true)).quotes.map(v=>v.legs[0].flightNumbers),[['3L 167']])
+  assert.equal(q.total,1000)
+  assert.equal((await run(['AUH'])).quotes.length,1)
+  for(const destinations of [[],['DXB'],['AUH','AUH'],['AUH','ABC']])
+    assert.deepEqual((await run(destinations)).quotes,[])
 })

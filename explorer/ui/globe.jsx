@@ -98,7 +98,7 @@ function drawRoute(ctx,points,focused,muted,phase,reveal){
  ctx.restore()
 }
 
-export default function Globe({origin,results,active,spotlight=null,researching=false,choose,country,selected,full,onFull,onSearch,showCost}){
+export default function Globe({origin,results,active,spotlight=null,researching=false,choose,country,selected,full,onFull,onSearch,showCost,introZoom=1.47}){
  const globe=useRef(),orb=useRef(),lands=useRef(),paths=useRef(),tip=useRef(),stars=useRef(),controls=useRef({}),latest=useRef()
  const [lighting,setLighting]=useState(0)
  const lightModes=[['Daylight',Sun],['Night lights',MoonStars],['Show sunrise',SunHorizon]]
@@ -145,7 +145,7 @@ export default function Globe({origin,results,active,spotlight=null,researching=
   drift=intro
   let home=view
   if(intro){
-   view={lon:home.lon-21,lat:clamp(home.lat+3,-73,73),zoom:1.47}
+   view={lon:home.lon-21,lat:clamp(home.lat+3,-73,73),zoom:introZoom}
    glow=-2.3
   }
   let begin=view
@@ -169,7 +169,7 @@ export default function Globe({origin,results,active,spotlight=null,researching=
     // A stored profile can finish loading while the textures decode.
     // Start above the restored airport without abandoning the opening.
     home=p;idleLon=p.lon
-    view=begin={lon:p.lon-21,lat:clamp(p.lat+3,-73,73),zoom:1.47}
+    view=begin={lon:p.lon-21,lat:clamp(p.lat+3,-73,73),zoom:introZoom}
    }else cmd.track(p)
   }
   cmd.preview=p=>{

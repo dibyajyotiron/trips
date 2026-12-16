@@ -204,7 +204,7 @@ export async function wegoPublicFares(input, {fetchImpl = fetch, signal, cursor,
       calls++
       return request(fetchImpl,stop,{...common,...args})
     }
-    let data, search = prior?.search
+    let data, search = prior?.search, nonstopDelay
     if (prior) {
       data = await call({searchId:search.id, page, ...(seller && {filters:{bookingSites:[seller.code]}})})
     } else {
@@ -230,7 +230,15 @@ export async function wegoPublicFares(input, {fetchImpl = fetch, signal, cursor,
           if (data.status !== 'incomplete' || !data.trips.length) throw error
           break
         }
-        if (scan && data.trips.length) break
+        if (scan && data.trips.length) {
+          // The first snapshot can be missing entire carriers even when it
+          // already has one nonstop. Spend the remaining scan read on those
+          // flights, on the same search and at Wego's next allowed poll.
+          const seconds = data.pollAgainInSeconds
+          if (data.status === 'incomplete' && Number.isFinite(seconds) && seconds >= 0 && seconds <= 60)
+            nonstopDelay = Math.max(1,seconds)*1000
+          break
+        }
       }
       if (data.status === 'created') return failure('Wego has not returned fares yet. Try again shortly.')
       search.sites = list(data.filterOptions?.bookingSites).filter(s => code(s?.code) && label(s.name))
@@ -240,12 +248,13 @@ export async function wegoPublicFares(input, {fetchImpl = fetch, signal, cursor,
     }
     const url = validateSearch(data,trip,search.id,page)
     const quotes = prices(data,trip,search,url,seller)
-    // A full page ordered by price can omit every nonstop on busy routes.
-    // Ask for those separately on this same search, with no new creation.
-    // In a scan only use remaining request budget after a settled snapshot.
-    if (!prior && (!scan || calls<3) && data.status === 'complete' && data.metadata.hasMore &&
-        !quotes.some(q => q.legs.every(l => l.stops === 0))) {
+    // A price-ordered page can hide other nonstops behind cheaper connections.
+    // Keep its prices and cursors independent of the filtered response.
+    const full = data.metadata.hasMore === true || data.trips.length === common.pageSize
+    if (!prior && calls < (scan ? 3 : 5) &&
+        (nonstopDelay !== undefined || (data.status === 'complete' && full))) {
       try {
+        if (nonstopDelay !== undefined) await pause(nonstopDelay,null,{signal:stop})
         const direct = await call({searchId:search.id,page:1,filters:{stops:[0]}})
         const directUrl = validateSearch(direct,trip,search.id,1)
         quotes.push(...prices(direct,trip,search,directUrl).filter(q => q.legs.every(l => l.stops === 0)))

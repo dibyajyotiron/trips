@@ -1133,3 +1133,50 @@ test('Flights checks Google for the date picked in an active no-key scan and ign
  await click($('.scan-progress button'))
  assert.ok(wego.signal.aborted)
 })
+
+test('Nearby progress separates a skipped airport from a priced nonstop and links each exact route',async t=>{
+ const {$,win,click,all,button,airport,input}=await flightScreen(t,{provider:false})
+ await airport('Arrival','DXB')
+ await click(button('One way'))
+ await input($('[aria-label="Flight currency"]'),'INR')
+ await input($('[aria-label="Flight travellers"]'),'2')
+ await click('[aria-label="Add nearby arrival airports"]')
+ await click('[aria-label="Direct flights only"]')
+ const {fetch}=win, calls=[]
+ // Advance the simulated clock past each queue interval without live requests.
+ const now=win.Date.now.bind(win.Date)
+ let offset=0
+ win.Date.now=()=>now()+offset
+ const nearby={origins:['CCU'],destinations:['DXB','SHJ','AUH'],
+  alternatives:['SHJ','AUH'].map(destination=>({origin:'CCU',destination}))}
+ win.fetch=async (url,init)=>{
+  if(url!=='/api/flights/public')return fetch(url,init)
+  const {provider,alternative,nonstop,...q}=JSON.parse(init.body)
+  calls.push([provider,alternative?.destination||q.destination,nonstop])
+  offset+=7000
+  const to=alternative?.destination
+  const airlines=['Air Arabia Abu Dhabi']
+  const quote={...flightQuote(q,'Sample Seller',1200),oneWay:true,sourceType:'public',airlines,
+   legs:[{from:q.origin,to,airlines,carrierCode:'3L',minutes:330,flightNumbers:[],stops:0,
+    departure:q.start+'T01:10',arrival:q.start+'T05:10'}]}
+  const quotes=to==='AUH'?[quote]:[]
+  return Response.json({quotes,sources:[{id:provider,status:to==='SHJ'?'error':quotes.length?'ok':'empty'}],...(!alternative&&{nearby})})
+ }
+ await click(button('Compare fares'))
+ await waitUntil(()=>$('.ticket')&&!$('.scan-progress'))
+ assert.deepEqual(calls,[['wego','DXB',undefined],['google','DXB',true],['wego','SHJ',undefined],['wego','AUH',undefined]])
+ assert.match($('.ticket').textContent,/Air Arabia Abu Dhabi.*01:10.*05:10.*AUH/)
+ assert.match($('.fx-pairs summary').textContent,/Wego checked 2 of 3 routes.*1 unavailable/)
+ await click('.fx-pairs summary')
+ const rows=all('.fx-pair')
+ assert.match(rows[1].textContent,/SHJ.*Unavailable/)
+ assert.match(rows[2].textContent,/AUH.*Checked.*1,200/)
+ const dest=()=>new URL($('.fx-pair:last-child a').href)
+ const query=()=>Buffer.from(dest().searchParams.get('tfs'),'base64url').toString('latin1')
+ assert.equal(dest().searchParams.get('curr'),'INR')
+ assert.equal(dest().searchParams.get('gl'),'IN')
+ assert.match(query(),/\x28\x01.*CCU.*AUH.*\x40\x01\x40\x01/)
+ assert.doesNotMatch(query(),/DXB|SHJ/)
+ await click('[aria-label="Direct flights only"]')
+ assert.doesNotMatch(query(),/\x28\x01/)
+})

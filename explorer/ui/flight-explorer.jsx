@@ -23,6 +23,7 @@ const short=t=>dateLabel(t.start)+(t.end?' – '+dateLabel(t.end):'')
 const party=t=>t.adults+(t.adults===1?' adult':' adults')
 const code=v=>v.provider?.toLowerCase().split(' ')[0]
 const siteOrder=['wego','google','skyscanner']
+const nonstopOnly=filters=>filters.stops?.length===1&&filters.stops[0]===0
 const priceLabel=(v,t)=>(v.estimated?'≈ ':'')+money(v.total,t)
 const actual=(offer,trip)=>[offer?.legs?.[0]?.from||trip.origin,offer?.legs?.[0]?.to||trip.destination].join(' → ')
 const empty={}
@@ -132,6 +133,39 @@ function WebListings({listings,hasFares}){
  </details>
 }
 
+function AirportCoverage({trip,nearby,working,filters,offers}){
+ const {origins,destinations,alternatives=[],checkedPairs=[],failedPairs=[]}=nearby
+ const pairs=[{origin:trip.origin,destination:trip.destination},...alternatives]
+ const route=({origin,destination})=>origin+destination
+ const checked=new Set(checkedPairs.map(route)),failed=new Set(failedPairs.map(route))
+ const airports=<span>{origins.join(' / ')} → {destinations.join(' / ')}</span>
+ const note=<>
+  {!!nearby.unresolved?.length&&<small>Nearby list unavailable for {nearby.unresolved.join(', ')}. Searching that airport only.</small>}
+  {!!nearby.archived?.length&&<small>Airport list from the Google Flights guide of 16 Dec 2026.</small>}
+ </>
+ if(!alternatives.length)return <div className="fx-coverage">{airports}{note}</div>
+ return <details className="fx-pairs">
+  <summary>
+   {airports}
+   <span>Wego checked {checked.size} of {pairs.length} routes{failed.size?' · '+failed.size+' unavailable':''}</span>
+  </summary>
+  <div className="fx-pair-list">
+   {pairs.map(pair=>{
+    const id=route(pair)
+    const fare=offers.find(q=>q.legs?.[0]?.from===pair.origin&&q.legs[0].to===pair.destination)
+    const status=checked.has(id)?'Checked':failed.has(id)?'Unavailable':working?'Pending':'Unchecked'
+    const href=googleFlightSearchUrl({...trip,...pair,nearOrigin:false,nearDestination:false},{nonstop:nonstopOnly(filters)})
+    return <div className="fx-pair" key={id}>
+     <b>{pair.origin} → {pair.destination}</b><span>Wego · {status}</span>
+     <strong>{fare?priceLabel(fare,trip):'—'}</strong>
+     <Link href={href}>Google Flights</Link>
+    </div>
+   })}
+  </div>
+  <small>Prices include all matching providers. Allow for transfers between airports.</small>{note}
+ </details>
+}
+
 function Sites({trip,offers,searches,cell,row,suppliers,filters,previews}){
  const live=cell?.live
  const waiting=row?.busy&&row.mode==='live'&&row.checking.includes(cellKey(trip))
@@ -144,12 +178,12 @@ function Sites({trip,offers,searches,cell,row,suppliers,filters,previews}){
    const pending=!quote&&(gf&&row?.googleChecking?.includes(cellKey(trip))||!state&&waiting&&[...row.channels?.sites||[],...row.channels?.partners||[]].includes(l.id))
    const available=suppliers.some(s=>s.id===l.id&&s.configured)
    const matched=quote&&quote.legs?.[0]
-   const siteUrl=gf?(live?.googleSearchUrl||state?.searchUrl||(live?.nearby&&googleFlightSearchUrl(trip,live.nearby))):l.id==='wego'?(matched&&(matched.from!==trip.origin||matched.to!==trip.destination)?
+   const siteUrl=gf?googleFlightSearchUrl(trip,{...live?.nearby,nonstop:nonstopOnly(filters)}):l.id==='wego'?(matched&&(matched.from!==trip.origin||matched.to!==trip.destination)?
     (quote.linkType==='search'&&quote.url)||providerLinks({...trip,origin:matched.from,destination:matched.to}).find(p=>p.id==='wego')?.url:wegoURL):null
    const url=new URL(siteUrl||l.url)
-   if(sky&&filters.stops?.length===1&&filters.stops[0]===0)url.searchParams.set('preferDirects','true')
+   if(sky&&nonstopOnly(filters))url.searchParams.set('preferDirects','true')
    const message=quote?priceLabel(quote,trip):pending?'Checking…':previews.some(v=>code(v)===l.id)?'Preview only':(sky&&!available)?'Open search':
-    state?.status==='error'||state?.status==='unavailable'?'Check site':state?'No match':'Search'
+    state?'Check site':'Search'
    return <Link href={url.href} className={'fx-site'+(quote?' quoted':'')} key={l.name}>
     <SiteLogo name={l.name.split(' · ')[0]} size={20}/><span>{l.name}</span>
     <b className={quote?'site-min':''}>{message}</b>
@@ -238,13 +272,7 @@ function Results({draft,setDraft,plan,row,scans,suppliers,online,showMap,run}){
     <button onClick={showMap} aria-label="Show route map"><GlobeHemisphereWest/>Map</button>
    </div></div>
    <Sites trip={selected} {...{offers,searches,cell,row,suppliers,filters,previews}}/>
-   {nearby&&<div className="fx-coverage">
-    <span>{nearby.origins.join(' / ')} → {nearby.destinations.join(' / ')}</span>
-    {nearby.unresolved?.length>0?' Exact airport only for '+nearby.unresolved.join(', ')+'.':''}
-    {!!nearby.failed?.length&&' Some airport searches were unavailable.'}
-    {!!nearby.archived?.length&&' Airport groups from the 16 Dec 2026 Google Flights guide.'}
-    {!!nearby.alternatives?.length&&' Check ground transfers and border requirements.'}
-   </div>}
+   {nearby&&<AirportCoverage trip={selected} nearby={nearby} working={doing} filters={filters} offers={offers}/>}
    {!!extra.length&&<details className="flight-notes"><summary>Provider updates ({extra.length})</summary>{extra.map(s=><small key={s.id}>{s.name} · {s.note}</small>)}</details>}
    {selected.tripType==='multi'&&<small>Skyscanner opens each leg separately. Only whole trips are ranked.</small>}
    {cell?.error&&<small role="alert">{cell.error}</small>}
@@ -305,7 +333,7 @@ export function FlightExplorer({draft,setDraft,scans,rows,suppliers,open,canRese
  const billable=count*((draft.tripType==='oneway'?1:2)+(count===1?1:0))
  const usable=!!origin&&to?.id!==origin.id
  const filters=draft.filters||empty
- const direct=filters.stops?.length===1&&filters.stops[0]===0
+ const direct=nonstopOnly(filters)
  const stop=()=>scans.cancel(row.id)
  const scansRunning=row?.busy||row?.googleChecking?.length>0
  const research=()=>canResearch?run('web'):login()
@@ -334,19 +362,19 @@ export function FlightExplorer({draft,setDraft,scans,rows,suppliers,open,canRese
        <button onClick={stop}><Stop weight="fill"/>Stop</button>
        <progress max={row.broker?.count||row.total} value={row.broker?row.broker.index-1:row.total>1?row.completed:undefined}/>
       </div>:<button className="fx-go" disabled={!enabled} onClick={()=>online?run('live'):research()}><MagnifyingGlass weight="bold"/>{cta}</button>}
-    </div>
     <div className="fx-under">
      <label className="fx-near"><input type="checkbox" aria-label="Direct flights only" checked={!!direct} onChange={e=>setDraft({...draft,filters:{...filters,stops:e.target.checked?[0]:[]}})}/>Direct flights only</label>
      {scansRunning?<span role="status">{row.mode==='web'?'Researching':row.broker?'Checking '+row.broker.name:!row.busy?'Checking Google Flights':row.waitUntil>Date.now()+1000?'Waiting for Wego':'Finding flights'}{row.total>1?' · '+row.completed+' of '+row.total+' checks':''}</span>:
       online&&canResearch&&<button disabled={!enabled} onClick={research} title={'Exact airports · '+Math.ceil(count/49)+' ChatGPT requests'}><OpenAiLogo/>Research with ChatGPT{count>1?' · '+Math.ceil(count/49):''}</button>}
      {paid&&count>0&&<small>Up to {billable} paid SerpApi searches.</small>}
     </div>
+    </div>
     {draft.destination&&plan.error&&<small className="flight-alert" role="alert">{plan.error}</small>}
     {row?.error&&<p role="alert" className="flight-alert">{row.error}</p>}
    </section>
   </div>
   {map||!count?<div className="flight-map">
-   <Globe origin={origin||{id:draft.origin,name:draft.origin,lat:22,lng:30,unmapped:true}} results={usable&&to?[to]:[]} active={usable?to:null} selected="" full={full} onFull={()=>setFull(!full)}
+   <Globe introZoom={1.04} origin={origin||{id:draft.origin,name:draft.origin,lat:22,lng:30,unmapped:true}} results={usable&&to?[to]:[]} active={usable?to:null} selected="" full={full} onFull={()=>setFull(!full)}
     onSearch={()=>pick('destination')} showCost={()=>''} choose={a=>choose('destination',a)}
     country={name=>{const a=gateways[name]?.find(v=>v.id!==draft.origin&&!v.via);if(a)choose('destination',a);else pick('destination')}}/>
    {count>0&&<button className="flight-map-back" onClick={()=>{setMap(false);setFull(false)}}>View fares <ArrowRight/></button>}

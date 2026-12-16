@@ -381,11 +381,47 @@ const route={...one,origin:'CCU',destination:'DXB',nearDestination:true}
 const alternate=destination=>({origin:route.origin,destination})
 const nearby={origins:['CCU'],destinations:['DXB','SHJ','AUH'],unresolved:[],
  alternatives:[alternate('SHJ'),alternate('AUH')]}
+const progress=(checked=[],failed=[])=>({...nearby,checkedPairs:checked.map(alternate),failedPairs:failed.map(alternate)})
 const nearResult=(trip,destination,total)=>{
  const data=publicResult(trip,'Wego',total)
  data.quotes[0].legs[0].to=destination
  return data
 }
+
+test('the direct search flag goes only to public Google and leaves the full fare inventory available',async()=>{
+ const {scans,calls,row}=deferred()
+ const d={...route,filters:{stops:[0],maxPrice:750}}
+ const plan=flightPlan(d),[trip]=plan.cells
+ assert.equal(plan.key,flightPlan(route).key)
+ const channels=fareChannels([{id:'google',configured:true}],d.tripType,false,d)
+ scans.start(d,plan,'live',null,false,channels)
+ assert.deepEqual(calls.find(c=>c.path==='/api/flights').body,trip)
+ assert.deepEqual(calls.find(c=>c.body.provider==='wego').body,{...trip,provider:'wego'})
+ assert.deepEqual(calls.find(c=>c.body.provider==='google').body,{...trip,provider:'google',nonstop:true})
+ const google=publicResult(trip,'Google',690)
+ google.quotes[0].legs[0].stops=0
+ for(const c of calls)c.resolve(c.body.provider==='google'?google:c.body.provider==='wego'?publicResult(trip,'Wego',620):{quotes:[]})
+ await flush()
+ const restored=row(flightPlan(route)).items[cellKey(trip)]
+ assert.deepEqual(offersFor(restored,trip).fares.map(v=>v.legs[0].stops),[1,0])
+ scans.clear()
+})
+
+for(const stops of [[0],[0,1],[]])test('focused Google dates respect the direct switch for stops '+JSON.stringify(stops),async()=>{
+ const {scans,calls}=deferred()
+ const d={...route,startMode:'around',startFlex:1,filters:{stops}}
+ const plan=flightPlan(d),[first,anchor]=plan.cells
+ const query=trip=>({...trip,provider:'google',...(stops.length===1&&{nonstop:true})})
+ scans.start(d,plan,'live',null,false,fareChannels([],d.tripType,true,d))
+ const google=calls.find(c=>c.body.provider==='google')
+ assert.deepEqual(google.body,query(anchor))
+ assert.deepEqual(calls.find(c=>c.body.provider==='wego').body,{...anchor,scan:true,provider:'wego'})
+ google.resolve(publicResult(anchor,'Google',810))
+ await flush()
+ scans.focus(plan,cellKey(first))
+ assert.deepEqual(calls.at(-1).body,query(first))
+ scans.clear()
+})
 
 test('provider-supplied alternatives share the Wego window and keep the original seller data',async t=>{
  t.mock.timers.enable({apis:['Date','setTimeout'],now:Date.now()})
@@ -399,11 +435,12 @@ test('provider-supplied alternatives share the Wego window and keep the original
  page.sources[0].searchUrl='https://www.google.com/travel/flights'
  google.resolve(page)
  await flush()
- assert.deepEqual(live().nearby,nearby)
+ assert.deepEqual(live().nearby,progress())
  assert.equal(live().googleSearchUrl,page.sources[0].searchUrl)
  const primary={...publicResult(trip,'Wego',1000),nearby,cursor:'first',sellers:[{name:'Air',cursor:'agent'}]}
  main.resolve(primary)
  await flush()
+ assert.deepEqual(live().nearby,progress(['DXB']))
  assert.equal(row(plan).total,3)
  assert.equal(row(plan).completed,1)
  assert.equal(row(plan).busy,true)
@@ -414,6 +451,7 @@ test('provider-supplied alternatives share the Wego window and keep the original
  assert.deepEqual(calls[2].body,{...trip,provider:'wego',alternative:alternate('SHJ')})
  calls[2].resolve({...nearResult(trip,'SHJ',900),cursor:'other',sellers:[],nearby})
  await flush()
+ assert.deepEqual(live().nearby,progress(['DXB','SHJ']))
  t.mock.timers.tick(6200)
  assert.deepEqual(calls[3].body,{...trip,provider:'wego',alternative:alternate('AUH')})
  const result=nearResult(trip,'AUH',740)
@@ -426,7 +464,7 @@ test('provider-supplied alternatives share the Wego window and keep the original
  assert.equal(live().cursor,'first')
  assert.deepEqual(live().sellers,primary.sellers)
  assert.equal(live().sources.find(s=>s.id==='google').searchUrl,page.sources[0].searchUrl)
- assert.deepEqual(live().nearby,nearby)
+ assert.deepEqual(live().nearby,progress(['DXB','SHJ','AUH']))
  assert.deepEqual(live().quotes.map(v=>v.total),[1100,1000,900,740])
  assert.equal(scanSummary(plan,row(plan)).best.offer.legs[0].to,'AUH')
  assert.equal(scanSummary(plan,row(plan)).priced,1)
@@ -465,10 +503,11 @@ test('focused date and its alternatives precede other dates while preserving dat
  t.mock.timers.tick(30000)
  assert.equal(calls.length,6)
  assert.equal(scanSummary(plan,row(plan)).best.offer.total,845)
+ assert.deepEqual(row(plan).items[cellKey(last)].live.nearby,progress(['DXB']))
  scans.clear()
 })
 
-for(const failure of ['paused','timeout','http'])test('nearby '+failure+' stops queued alternatives without dropping earlier results',async t=>{
+for(const failure of ['paused','rate limit','http'])test('nearby '+failure+' stops queued alternatives without dropping earlier results',async t=>{
  t.mock.timers.enable({apis:['Date','setTimeout'],now:Date.now()})
  const {scans,calls,row}=deferred(),plan=flightPlan(route),[trip]=plan.cells
  scans.start(route,plan,'live',null,false,fareChannels([],route.tripType,false,route))
@@ -477,13 +516,14 @@ for(const failure of ['paused','timeout','http'])test('nearby '+failure+' stops 
  await flush()
  t.mock.timers.tick(6200)
  if(failure==='paused')calls[2].resolve({wegoWaitMs:19000,sources:[{id:'wego',status:'unavailable'}]})
- if(failure==='timeout')calls[2].resolve({sources:[{id:'wego',status:'error',note:'Could not fetch fares.'}]})
- if(failure==='http')calls[2].reject(Object.assign(new Error('Timed out'),{status:408}))
+ if(failure==='rate limit')calls[2].resolve({sources:[{id:'wego',status:'error',note:'Too many requests.'}]})
+ if(failure==='http')calls[2].reject(Object.assign(new Error('Rate limit'),{status:429}))
  await flush()
  t.mock.timers.tick(100000)
  assert.equal(calls.length,3)
  assert.equal(row(plan).busy,false)
  assert.ok(row(plan).stopped)
+ assert.deepEqual(row(plan).items[cellKey(trip)].live.nearby,progress(['DXB'],['SHJ']))
  assert.equal(scanSummary(plan,row(plan)).best.offer.total,820)
  scans.clear()
 })
@@ -530,7 +570,7 @@ test('the same price with different baggage terms remains independently filterab
  scans.clear()
 })
 
-test('failure to match one airport does not hide a fare from a later provider alternative',async t=>{
+for(const failure of ['no match','timeout','unavailable','http','empty'])test('nearby '+failure+' does not hide the later nonstop to AUH',async t=>{
  t.mock.timers.enable({apis:['Date','setTimeout'],now:Date.now()})
  const {scans,calls,row}=deferred(),plan=flightPlan(route),[trip]=plan.cells
  scans.start(route,plan,'live',null,false,fareChannels([],route.tripType,false,route))
@@ -538,14 +578,114 @@ test('failure to match one airport does not hide a fare from a later provider al
  calls.find(c=>c.body.provider==='wego').resolve({...publicResult(trip,'Wego',850),nearby})
  await flush()
  t.mock.timers.tick(6200)
- calls[2].resolve({sources:[{id:'wego',status:'error',note:'Wego could not return matching fares. Please retry.'}]})
+ if(failure==='http')calls[2].reject(Object.assign(new Error('Timed out'),{status:408}))
+ else calls[2].resolve({sources:[{id:'wego',
+  status:['empty','unavailable'].includes(failure)?failure:'error',
+  note:failure==='timeout'?'Wego timed out. Try again.':'Wego could not return matching fares. Please retry.'}]})
  await flush()
- t.mock.timers.tick(6200)
+ const checked=failure==='empty'?['DXB','SHJ']:['DXB'],failed=failure==='empty'?[]:['SHJ']
+ assert.deepEqual(row(plan).items[cellKey(trip)].live.nearby,progress(checked,failed))
+ t.mock.timers.tick(6199)
+ assert.equal(calls.length,3)
+ t.mock.timers.tick(1)
  assert.equal(calls[3].body.alternative.destination,'AUH')
- calls[3].resolve(nearResult(trip,'AUH',680))
+ const result=nearResult(trip,'AUH',680)
+ Object.assign(result.quotes[0].legs[0],{stops:0,airlines:['Air Arabia Abu Dhabi'],flightNumbers:['3L 123']})
+ calls[3].resolve(result)
  await flush()
  assert.equal(scanSummary(plan,row(plan)).best.offer.total,680)
+ assert.equal(scanSummary(plan,row(plan)).best.offer.legs[0].to,'AUH')
+ assert.deepEqual(row(plan).items[cellKey(trip)].live.nearby,progress([...checked,'AUH'],failed))
+ assert.equal(row(plan).busy,false)
+ assert.ok(!row(plan).stopped)
  assert.equal(row(plan).completed,3)
+ scans.clear()
+})
+
+for(const arrival of ['before','after'])test('Google guide arriving '+arrival+' a Wego timeout recovers nearby pairs in a date scan',async t=>{
+ t.mock.timers.enable({apis:['Date','setTimeout'],now:Date.now()})
+ const {scans,calls,row}=deferred()
+ const d={...route,startMode:'around',startFlex:1}
+ const plan=flightPlan(d),[,trip]=plan.cells,key=cellKey(trip)
+ scans.start(d,plan,'live',null,false,fareChannels([],d.tripType,true,d))
+ const google=calls.find(c=>c.body.provider==='google'),wego=calls.find(c=>c.body.provider==='wego')
+ const page={...publicResult(trip,'Google',980),nearby,searchUrl:'https://www.google.com/travel/flights'}
+ if(arrival==='before'){
+  google.resolve(page)
+  await flush()
+ }
+ wego.reject(Object.assign(new Error('Timed out'),{status:408}))
+ await flush()
+ if(arrival==='after'){
+  google.resolve(page)
+  await flush()
+ }
+ const live=()=>row(plan).items[key].live
+ assert.deepEqual(live().nearby,progress([],['DXB']))
+ assert.equal(live().googleSearchUrl,page.searchUrl)
+ assert.equal(row(plan).total,5)
+ t.mock.timers.tick(6200)
+ assert.deepEqual(calls[2].body.alternative,alternate('SHJ'))
+ calls[2].resolve({sources:[{id:'wego',status:'empty'}]})
+ await flush()
+ t.mock.timers.tick(6200)
+ assert.deepEqual(calls[3].body.alternative,alternate('AUH'))
+ calls[3].resolve(nearResult(trip,'AUH',680))
+ await flush()
+ assert.deepEqual(live().nearby,progress(['SHJ','AUH'],['DXB']))
+ assert.deepEqual(live().quotes.map(q=>q.total),[980,680])
+ assert.equal(row(plan).total,5)
+ scans.clear()
+})
+
+test('a primary Wego timeout on one date still checks alternatives from its airport guide',async t=>{
+ t.mock.timers.enable({apis:['Date','setTimeout'],now:Date.now()})
+ const {scans,calls,row}=deferred(),plan=flightPlan(route),[trip]=plan.cells
+ scans.start(route,plan,'live',null,false,fareChannels([],route.tripType,false,route))
+ calls.find(c=>c.body.provider==='google').resolve(publicResult(trip,'Google',910))
+ calls.find(c=>c.body.provider==='wego').resolve({sources:[{id:'wego',status:'error',note:'Wego timed out. Try again.'}],nearby})
+ await flush()
+ assert.equal(row(plan).total,3)
+ assert.deepEqual(row(plan).items[cellKey(trip)].live.nearby,progress([],['DXB']))
+ t.mock.timers.tick(6200)
+ assert.deepEqual(calls[2].body.alternative,alternate('SHJ'))
+ scans.clear()
+})
+
+test('a cancelled search cannot restart nearby requests when a late Google guide arrives',async t=>{
+ t.mock.timers.enable({apis:['Date','setTimeout'],now:Date.now()})
+ const {scans,calls,row}=deferred()
+ const d={...route,startMode:'around',startFlex:1}
+ const plan=flightPlan(d),[,trip]=plan.cells
+ scans.start(d,plan,'live',null,false,fareChannels([],d.tripType,true,d))
+ calls.find(c=>c.body.provider==='wego').reject(Object.assign(new Error('Timed out'),{status:408}))
+ await flush()
+ scans.cancel(row(plan).id)
+ const page=calls.find(c=>c.body.provider==='google')
+ assert.ok(page.signal.aborted)
+ page.resolve({...publicResult(trip,'Google',600),nearby})
+ await flush()
+ t.mock.timers.tick(30000)
+ assert.equal(calls.length,2)
+ assert.equal(row(plan).busy,false)
+ assert.deepEqual(row(plan).items[cellKey(trip)].live.nearby.failedPairs,[alternate('DXB')])
+ assert.equal(scanSummary(plan,row(plan)).best,null)
+ scans.clear()
+})
+
+test('a local service refusal cannot launch more pair requests using a Google guide',async t=>{
+ t.mock.timers.enable({apis:['Date','setTimeout'],now:Date.now()})
+ const {scans,calls,row}=deferred(),plan=flightPlan(route),[trip]=plan.cells
+ scans.start(route,plan,'live',null,false,fareChannels([],route.tripType,false,route))
+ calls.find(c=>c.body.provider==='google').resolve({...publicResult(trip,'Google',930),nearby})
+ calls.find(c=>c.body.provider==='wego').reject(Object.assign(new Error('Access denied'),{status:403}))
+ await flush()
+ t.mock.timers.tick(30000)
+ assert.equal(calls.length,2)
+ assert.ok(row(plan).stopped)
+ assert.equal(row(plan).error,'Access denied')
+ assert.equal(scanSummary(plan,row(plan)).best.offer.total,930)
+ assert.deepEqual(row(plan).items[cellKey(trip)].live.nearby,progress([],['DXB']))
  scans.clear()
 })
 
@@ -559,6 +699,30 @@ test('a Wego rate limit still pauses the nearby queue when Google already has fa
  t.mock.timers.tick(50000)
  assert.equal(calls.length,2)
  assert.ok(row(plan).stopped)
+ assert.deepEqual(row(plan).items[cellKey(trip)].live.nearby,progress([],['DXB']))
  assert.equal(scanSummary(plan,row(plan)).best.offer.total,810)
+ scans.clear()
+})
+
+test('direct-only searches compare a known nonstop first without losing the other airport',async t=>{
+ t.mock.timers.enable({apis:['Date','setTimeout'],now:Date.now()})
+ const {scans,calls,row}=deferred(),d={...route,filters:{stops:[0]}}
+ const plan=flightPlan(d),[trip]=plan.cells
+ scans.start(d,plan,'live',null,false,fareChannels([],d.tripType,false,d))
+ const direct=publicResult(trip,'Google',1500)
+ Object.assign(direct.quotes[0].legs[0],{to:'AUH',stops:0})
+ calls.find(c=>c.body.provider==='google').resolve(direct)
+ calls.find(c=>c.body.provider==='wego').resolve({...publicResult(trip,'Wego',1300),nearby})
+ await flush()
+ t.mock.timers.tick(6200)
+ assert.equal(calls[2].body.alternative.destination,'AUH')
+ calls[2].resolve(nearResult(trip,'AUH',1100))
+ await flush()
+ t.mock.timers.tick(6200)
+ assert.equal(calls[3].body.alternative.destination,'SHJ')
+ calls[3].resolve(nearResult(trip,'SHJ',1250))
+ await flush()
+ assert.deepEqual(row(plan).items[cellKey(trip)].live.nearby,progress(['DXB','AUH','SHJ']))
+ assert.equal(row(plan).busy,false)
  scans.clear()
 })

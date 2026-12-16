@@ -53,3 +53,17 @@ test('unavailable nearby data leaves the requested route usable and identified',
  assert.deepEqual(r.nearby.unresolved,['CCU'])
  assert.deepEqual(r.nearby.alternatives,[])
 })
+
+test('only Google receives the explicit nonstop constraint and server-approved airports',async()=>{
+ const resolve=async()=>({origins:['CCU'],destinations:['DXB','AUH']})
+ for(const provider of ['google','wego']){
+  const input={...trip,provider,nearDestination:true,nonstop:true,destinations:['DEL'],filters:{passport:'private'}}
+  await publicFlightPrices(input,undefined,{resolve,run:async(query,opts)=>{
+   assert.equal(opts.nonstop,provider==='google'?true:undefined)
+   assert.deepEqual(opts.destinations,provider==='google'?['DXB','AUH']:undefined)
+   assert.equal(query.nonstop,undefined)
+   assert.equal(query.filters,undefined)
+   return {quotes:[]}
+  }})
+ }
+})

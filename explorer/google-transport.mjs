@@ -3,7 +3,7 @@
 // configuration, redirects, retries, external shell or request URL in argv.
 import { execFile } from 'node:child_process'
 
-const allowed = /^https:\/\/www\.google\.com\/travel\/flights\?tfs=[A-Za-z0-9_-]{1,256}&gl=[A-Z]{2}&hl=en&curr=[A-Z]{3}$/
+const allowed = /^https:\/\/www\.google\.com\/travel\/flights\?tfs=[A-Za-z0-9_-]{1,260}&gl=[A-Z]{2}&hl=en&curr=[A-Z]{3}$/
 const allowedGuide = /^https:\/\/www\.google\.com\/travel\/flights\/flights-to-[a-z0-9][a-z0-9-]{0,90}\.html$/
 const networkSettings = ['https_proxy','HTTPS_PROXY','no_proxy','NO_PROXY','all_proxy','ALL_PROXY']
 const limit = 6_000_000

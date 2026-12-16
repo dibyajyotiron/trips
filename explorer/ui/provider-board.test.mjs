@@ -37,6 +37,38 @@ test('same carrier cannot collapse conflicting flight numbers or local times int
   assert.equal(groupFlights([quote('Wego',920),quote('Google',900,{legs:[{...leg,flightNumbers:[],airlines:['IndiGo']}]})]).length,2)
 })
 
+test('nonstop carrier codes match different display names for EY and 3L only when unambiguous',()=>{
+  for (const [carrierCode,full,short,number] of [
+    ['EY','Etihad Airways','Etihad','EY 123'],
+    ['3L','Air Arabia Abu Dhabi','Air Arabia','3L 167']
+  ]) {
+    const route={...leg,to:'AUH',carrierCode,airlines:[full],flightNumbers:[]}
+    const wego=quote('Wego',750,{legs:[route],scheduleId:'a'})
+    const google=quote('Google',800,{legs:[{...route,airlines:[short],flightNumbers:[number]}]})
+    for (const offers of [[wego,google],[google,wego]]) {
+      const rows=groupFlights(offers)
+      assert.equal(rows.length,1)
+      assert.ok(rows[0].matchedByTime)
+      assert.equal(rows[0].bySite.size,2)
+      assert.deepEqual(rows[0].legs[0].flightNumbers,[number])
+      assert.equal(groupFlights([...offers,{...wego,scheduleId:'b'}]).length,3)
+      assert.equal(groupFlights([...offers,quote('Google',880,{legs:[{...google.legs[0],flightNumbers:[carrierCode+' 456']}]})]).length,3)
+    }
+  }
+})
+
+test('conflicting codes override matching names and a connecting carrier alone cannot identify the route',()=>{
+  const route={...leg,flightNumbers:[],carrierCode:'EY',airlines:['Etihad Airways']}
+  const groups=(a,b)=>groupFlights([quote('Wego',800,{legs:[a]}),quote('Google',810,{legs:[b]})]).length
+  const alias={...route,airlines:['Etihad']}
+  assert.equal(groups(route,{...route,carrierCode:'3L'}),2)
+  assert.equal(groups(route,{...alias,carrierCode:undefined,flightNumbers:['EY 123']}),2)
+  assert.equal(groups({...route,carrierCode:'ETD'},{...alias,carrierCode:'ETD'}),2)
+  const connection={...route,stops:1,via:['DEL']}
+  assert.equal(groups(connection,{...connection,airlines:['Etihad']}),2)
+  assert.equal(groups(connection,{...connection,carrierCode:'3L'}),2)
+})
+
 test('connections without flight numbers need every stopover, and conflicting via airports stay separate',()=>{
   const via={...leg,stops:1,via:['BOM'],flightNumbers:['6E 123','6E 20'],airlines:['IndiGo']}
   const quotes=[via,{...via,flightNumbers:['6E123','6E20']},{...via,via:['DEL']},{...via,via:[],flightNumbers:[]},

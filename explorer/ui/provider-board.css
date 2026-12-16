@@ -1,13 +1,15 @@
 .flight-board.provider-board {
-  --ticket-bg:#fff;
-  --ticket-line:#dce5eb;
-  --ticket-muted:#506074;
-  --ticket-direct:#00775a;
-  --ticket-change:#a14a0a;
-  --ticket-blue:#1155a5;
+  --ticket-bg:var(--fx-panel);
+  --ticket-detail:#11161e;
+  --ticket-rule:#455162;
+  --ticket-line:var(--line);
+  --ticket-muted:var(--soft);
+  --ticket-direct:var(--fx-good);
+  --ticket-change:var(--fx-amber);
+  --ticket-blue:var(--fx-blue);
   container:prices / inline-size;
   font-variant-numeric:tabular-nums;
-  color:#0c2034;
+  color:var(--ink);
   display:grid;
   grid-template-columns:minmax(0,1fr);
   gap:16px;
@@ -19,8 +21,8 @@
   display:block;
   border-radius:18px;
   background:var(--ticket-bg);
-  border:1px solid #cddbe5;
-  box-shadow:0 2px 0 #d0dce5,0 5px 10px -5px #0a2e4e24,0 15px 28px -21px #1b497a38;
+  border:1px solid var(--ticket-line);
+  box-shadow:var(--raise);
   padding:0;
   font-size:15px;
   overflow-wrap:anywhere;
@@ -28,7 +30,7 @@
   transition:border-color .16s ease,box-shadow .18s ease;
 }
 .provider-board .fare.ticket:is(:focus-within,[data-open]){
-  box-shadow:0 3px 0 #bddbd5,0 8px 16px -9px #0a2e4e36,0 20px 38px -22px #153e6152;
+  box-shadow:0 0 0 1px #eed19b18,0 16px 28px -14px #0009;
 }
 /* The detail panel hinges below the ticket. The price and timetable stay anchored. */
 @media (prefers-reduced-motion:no-preference) {
@@ -40,7 +42,7 @@
 }
 @media (hover:hover) {
   .provider-board .fare.ticket:has(.ticket-expand:hover) {
-    box-shadow:0 3px 0 #b9dbd3,0 11px 20px -12px #0a2e4e36,0 24px 38px -22px #153e6152;
+    box-shadow:0 8px 16px -9px #0009,0 24px 38px -22px #000a;
   }
 }
 .ticket-top {
@@ -63,7 +65,7 @@
   padding:15px 0;
 }
 .ticket-airline small.ticket-plane { font-size:14px }
-.ticket-airline .flight-logo { box-shadow:0 0 0 1px #122a3e0e }
+.provider-board .flight-logo { opacity:.94; box-shadow:0 1px 3px #0003 }
 .ticket-leg+.ticket-leg { border-top:1px solid var(--ticket-line) }
 .ticket-airline,.ticket-vendor { display:flex; gap:12px; align-items:center }
 .ticket-airline h4 { font-size:clamp(16px,1.95cqi,19px); font-weight:665; letter-spacing:-.023em }
@@ -94,15 +96,15 @@
   vertical-align:top;
   display:inline-block;
 }
-.ticket-point div { font-size:15px; font-weight:580; letter-spacing:.035em; color:#395168 }
+.ticket-point div { font-size:15px; font-weight:580; letter-spacing:.035em; color:#cfdae8 }
 .ticket-point[data-nearby] div,.ticket-point[data-nearby] small { color:var(--ticket-blue) }
-.ticket-point[data-nearby] div { display:flex; background:#e7f1ff; padding:2px 5px; border-radius:6px; align-items:center; gap:5px; flex-wrap:wrap }
+.ticket-point[data-nearby] div { display:flex; background:#83b6ff1a; padding:2px 5px; border-radius:6px; align-items:center; gap:5px; flex-wrap:wrap }
 .ticket-point:last-child div { justify-content:flex-end }
 .ticket-point[data-nearby] div small { font-size:14px; line-height:1.2; letter-spacing:-.015em; font-weight:500 }
 .ticket-route { font-size:14px; line-height:1.35; font-weight:535; color:var(--accent); display:grid; gap:2px }
-.ticket-route span:first-child { color:#384d61 }
+.ticket-route span:first-child { color:#d6dfea }
 .ticket-track { display:flex; align-items:center; gap:4px; height:15px }
-.ticket-track>div { background:#b7c7d5; height:2px; flex:1; display:flex; align-items:center; justify-content:space-evenly }
+.ticket-track>div { background:#65768c; height:2px; flex:1; display:flex; align-items:center; justify-content:space-evenly }
 .ticket-track i { height:8px; width:8px; background:var(--accent); border-radius:50%; box-shadow:0 0 0 3px var(--ticket-bg) }
 .ticket-track svg { font-size:18px; transform:rotate(90deg) }
 .ticket-comparison {
@@ -116,33 +118,33 @@
   font-size:14px;
 }
 .ticket-site,.ticket-comparison>span { display:flex; align-items:center; gap:3px 6px; flex-wrap:wrap }
-.ticket-site [data-seller] { font-weight:545; color:#31475d }
+.ticket-site [data-seller] { font-weight:545; color:#ced7e4 }
 .ticket-site [aria-hidden] { order:-1 }
 .ticket-site b { white-space:nowrap }
 .ticket-site:not(:only-child) { flex:0 1 auto; min-width:0; flex-wrap:nowrap }
 .ticket-site:not(:only-child) [data-seller] { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
 .ticket-comparison:has(.ticket-site:nth-child(3)) small { display:none }
-.ticket-site b { letter-spacing:-.017em; font-weight:630; color:#162e46 }
+.ticket-site b { letter-spacing:-.017em; font-weight:630; color:var(--ink) }
 .ticket-site:first-child b { color:var(--ticket-direct) }
-.ticket-comparison>span svg { color:#4f667d; font-size:17px }
+.ticket-comparison>span svg { color:var(--ticket-muted); font-size:17px }
 .ticket-cost {
   display:flex;
   flex-direction:column;
   align-items:stretch;
   justify-content:center;
-  background:linear-gradient(100deg,#fbfcfe,#fff);
+  background:linear-gradient(100deg,#1a202a,var(--fx-raised));
   border-radius:0 17px 17px 0;
-  border-left:1.5px dashed #b9cad8;
+  border-left:1.5px dashed var(--ticket-rule);
   gap:9px;
   padding:12px clamp(15px,2cqi,24px);
   text-align:center;
 }
-.ticket-cost strong { display:block; font-size:clamp(23px,2.88cqi,29px); letter-spacing:-.04em; line-height:1.28; font-weight:700; color:#0a2233 }
+.ticket-cost strong { display:block; font-size:clamp(23px,2.88cqi,29px); letter-spacing:-.04em; line-height:1.28; font-weight:700; color:var(--ink) }
 .ticket-cost small { font-size:13px; line-height:1.35; font-weight:485 }
 .ticket-saving { color:var(--ticket-direct); font-weight:590 }
 .ticket-expand {
-  background:#00785b;
-  color:#fff;
+  background:var(--gold);
+  color:var(--fx-on-gold);
   padding:9px 10px;
   font-size:14px;
   font-weight:635;
@@ -153,14 +155,14 @@
 .ticket-expand::after { content:''; position:absolute; inset:0; border-radius:18px }
 .ticket-expand svg,.ticket-note svg,.ticket-seller a svg { font-size:15px }
 .ticket-expand[aria-expanded=true] svg { transform:rotate(180deg) }
-.provider-board .ticket-expand:hover { color:white; background:#005e45 }
+.provider-board .ticket-expand:hover { color:var(--fx-on-gold); background:#fae1b6 }
 .ticket-expand:active { transform:none }
 .provider-board .ticket-expand:focus-visible,.provider-board a:focus-visible { outline-color:var(--ticket-blue) }
-.provider-board .fare.ticket[data-open],.provider-board .fare.ticket:has(.ticket-expand:hover) { border-color:#5eb69e }
+.provider-board .fare.ticket[data-open],.provider-board .fare.ticket:has(.ticket-expand:hover) { border-color:#eed19b80 }
 .ticket[data-open] .ticket-cost { border-bottom-right-radius:0 }
 .ticket-detail {
   --rail:74px;
-  background:#f7fafc;
+  background:var(--ticket-detail);
   padding:var(--pad);
   display:grid;
   grid-template-columns:minmax(0,1fr);
@@ -189,7 +191,7 @@
   border-radius:50%;
   width:7px;
   height:7px;
-  border:2px solid #436981;
+  border:2px solid var(--ticket-blue);
 }
 .ticket-event b { font-weight:540 }
 .ticket-event small { font-size:14px; white-space:nowrap }
@@ -200,14 +202,14 @@
   padding:14px 0 14px 19px;
   margin-left:calc(var(--rail) - 13px);
   position:relative;
-  border-left:2px solid #c5d3df;
+  border-left:2px solid var(--ticket-rule);
 }
 .ticket-flight>svg {
   position:absolute;
   left:-11px;
   top:50%;
   color:var(--ticket-blue);
-  background:#f7fafc;
+  background:var(--ticket-detail);
   transform:translateY(-50%) rotate(180deg);
   font-size:20px;
 }
@@ -215,8 +217,8 @@
   display:flex;
   align-items:center;
   gap:9px;
-  background:#ffefd9;
-  color:#883b07;
+  background:#f4bc8612;
+  color:var(--ticket-change);
   padding:9px 13px;
   margin:12px 0;
   font-size:14px;
@@ -236,27 +238,27 @@
 .ticket-seller b { font-size:16px; font-weight:600 }
 .ticket-vendor small,.ticket-total small { margin-top:2px }
 .ticket-total { text-align:right }
-.ticket-bags { display:grid; gap:4px; font-size:14px; color:#31475d }
+.ticket-bags { display:grid; gap:4px; font-size:14px; color:#ced7e4 }
 .ticket-bags span { display:flex; gap:6px; align-items:center }
 .ticket-bags svg { color:var(--ticket-blue); font-size:18px }
 .ticket-seller a {
   padding:9px;
   font-size:14px;
-  color:#006349;
+  color:var(--gold);
   font-weight:565;
-  background:#deF6ee;
+  background:#eed19b14;
   border-radius:10px;
   gap:5px;
 }
-.ticket-seller a:hover { color:white; background:#007556 }
+.ticket-seller a:hover { color:var(--ink); background:#eed19b28 }
 .ticket-split { display:grid; gap:6px }
 .ticket-prices>small { margin-top:6px }
 .ticket-other[open] { display:grid; grid-template-columns:minmax(0,1fr); gap:12px }
 .ticket-other>a { justify-self:start }
 .ticket-note a,.ticket-other>a,.ticket-other>summary { color:var(--ticket-blue) }
 .ticket-other>summary,.provider-board .fare-more { font-size:15px; font-weight:530 }
-.provider-board .fare-more { min-height:46px; border:1px solid #b5d3cf; background:#fff; color:#00674e }
-.provider-board .fare-more:hover { background:#ebfff9 }
+.provider-board .fare-more { min-height:46px; border:1px solid var(--fx-edge); background:var(--ticket-bg); color:var(--ink) }
+.provider-board .fare-more:hover { background:var(--fx-raised) }
 @container prices (min-width:686px) {
   .ticket-comparison:has(.ticket-site:nth-child(2)) { flex-wrap:nowrap }
 }
@@ -292,7 +294,7 @@
     padding:13px var(--pad);
     border-radius:0 0 17px 17px;
     border:0;
-    border-top:1.5px dashed #b9cad8;
+    border-top:1.5px dashed var(--ticket-rule);
     text-align:left;
   }
   .ticket[data-open] .ticket-cost { border-radius:0 }

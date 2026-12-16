@@ -76,3 +76,12 @@ test('the public city guide path accepts only a short slug with no parameters',a
   }
   assert.equal(calls,1)
 })
+
+test('the largest supported return nonstop search fits the bounded transport',async()=>{
+  const full = googleFlightSearchUrl({origin:'JFK',destination:'LHR',nearOrigin:true,nearDestination:true,
+    start:'2030-01-20',end:'2030-01-27',adults:9,currency:'USD',market:'US',tripType:'return'},
+    {origins:['JFK','EWR','LGA','SWF','ISP'],destinations:['LHR','LGW','LTN','STN','LCY'],nonstop:true})
+  assert.equal(new URL(full).searchParams.get('tfs').length,260)
+  assert.equal((await macGooglePage(full,{},client('ok\n200\ttext/html'))).status,200)
+  await assert.rejects(macGooglePage(full.replace('tfs=','tfs=x'),{},()=>assert.fail()),/Invalid Google Flights search/)
+})
