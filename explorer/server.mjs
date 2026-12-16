@@ -156,7 +156,7 @@ export async function createHandler({ authRoutes, planStatus, research, compareP
         // the route private to this installation, including for reads.
         const controller = new AbortController()
         res.once('close', () => controller.abort())
-        const prices = await pricesForRoute(input, AbortSignal.any([controller.signal, AbortSignal.timeout(isPublicFlight && input.provider === 'wego' ? 68_000 : 20_000)]), req)
+        const prices = await pricesForRoute(input, AbortSignal.any([controller.signal, AbortSignal.timeout(isPublicFlight ? ((input.provider === 'wego' ? 68_000 : 20_000) + (input.nearOrigin || input.nearDestination ? 16_000 : 0)) : 20_000)]), req)
         if (!res.destroyed) send(res, 200, prices)
         return
       }

@@ -28,7 +28,9 @@ export function flightPlan(draft){
  const {outbound,inbound}=days
  // Only these fields may leave the flight finder. Do not copy the planner profile.
  const route={origin,destination,city:to.name,country:to.country,adults,currency,tripType,market,
-  ...(multi&&{secondOrigin,secondDestination})}
+  ...(multi&&{secondOrigin,secondDestination}),
+  ...(!multi&&draft.nearOrigin===true&&{nearOrigin:true}),
+  ...(!multi&&draft.nearDestination===true&&{nearDestination:true})}
  const cells=outbound.flatMap(start=>(one?[null]:inbound).filter(end=>!end||farePair(start,end,tripType))
   .map(end=>({...route,start,...(end&&{end})})))
  return {outbound,inbound,market,cells,key:JSON.stringify([route,outbound,inbound]),
@@ -50,14 +52,21 @@ export function validOffer(v,t){
  if(one!==!!v.oneWay||(one&&v.roundTrip===true)||(!one&&!multi&&v.roundTrip===false))return false
  if(multi&&(v.secondOrigin!==t.secondOrigin||v.secondDestination!==t.secondDestination))return false
  if(v.sourceType==='web')return !v.partial&&!!v.url
- if(!['supplier','import','public'].includes(v.sourceType)||!Array.isArray(v.legs)||!v.legs.length||v.legs.length>(one?1:2)||
+ if(!['supplier','public'].includes(v.sourceType)||!Array.isArray(v.legs)||!v.legs.length||v.legs.length>(one?1:2)||
     (!v.partial&&v.legs.length!==(one?1:2)))return false
- return v.legs.every((l,i)=>l?.from===(i?(multi?t.secondOrigin:t.destination):t.origin)&&
-   l.to===(i?(multi?t.secondDestination:t.origin):t.destination)&&typeof l.departure==='string'&&l.departure.slice(0,10)===(i?t.end:t.start))
+ // The quote echoes the requested route. Each leg shows the actual airports
+ // explicitly supplied by the provider, including a possible airport change
+ // on the return. Never infer nearby airports from a city or a distance.
+ const match=(actual,expected,flag)=>typeof actual==='string'&&/^[A-Z]{3}$/.test(actual)&&
+  (actual===expected||!multi&&t[flag]===true&&v[flag]===true)
+ return v.legs.every((l,i)=>l&&l.from!==l.to&&
+   match(l.from,i?(multi?t.secondOrigin:t.destination):t.origin,i?'nearDestination':'nearOrigin')&&
+   match(l.to,i?(multi?t.secondDestination:t.origin):t.destination,i?'nearOrigin':'nearDestination')&&
+   typeof l.departure==='string'&&l.departure.slice(0,10)===(i?t.end:t.start))
 }
 export function offersFor(cell,t,order='price'){
  const fare=[],previews=[],references=[]
- for(const v of [...(cell?.live?.quotes||[]),...(cell?.web?.quotes||[]),...(cell?.imports||[])]){
+ for(const v of [...(cell?.live?.quotes||[]),...(cell?.web?.quotes||[])]){
   if(!validOffer(v,t))continue
   if(v.sourceType==='web')references.push(v)
   else if(v.partial)previews.push(v)
@@ -73,7 +82,7 @@ export function scanSummary(plan,record){
  const prices=new Map()
  for(const t of plan.cells){
   const key=cellKey(t),cell=record?.items[key]
-  if(cell?.live||cell?.web||cell?.error||cell?.imports?.length)done++
+  if(cell?.live||cell?.web||cell?.error)done++
   const {fares,references}=offersFor(cell,t)
   const offer=fares[0]||references[0]
   if(!offer)continue
@@ -86,15 +95,16 @@ export function scanSummary(plan,record){
  return {prices,best:best||reference,done,priced}
 }
 
-// Selecting dates alone makes no network request. The public Google page is
-// a single, user-selected date check. Flexible scans use the Wego service.
-export function fareChannels(suppliers,tripType,scan=false){
+// A date scan doesn't fetch a public Google page for every combination.
+// The highlighted itinerary has an independent check in the same queue.
+export function fareChannels(suppliers,tripType,scan=false,draft={}){
  const configured=id=>suppliers.some(s=>s.id===id&&s.configured)
  const multi=tripType==='multi'
+ const near=draft.nearOrigin===true||draft.nearDestination===true
  const partners=['google','skyscanner',...(!multi?['wego']:[])].filter(configured)
  return {partners,sites:multi?[]:[
-   ...(!configured('wego')?['wego']:[]),
-   ...(!scan&&!configured('google')?['google']:[])
+   ...(near||!configured('wego')?['wego']:[]),
+   ...(!scan&&(near||!configured('google'))?['google']:[])
  ]}
 }
 
@@ -106,8 +116,45 @@ export function advertisementsFor(listings=[],trip){
 }
 
 function mergeQuotes(a=[],b=[]){
- const key=v=>JSON.stringify([v.provider,v.seller,v.fareLabel,v.scheduleId,v.total,v.legs])
- return [...new Map([...a,...b].map(v=>[key(v),v])).values()]
+ const merged=new Map()
+ for(const quote of [...a,...b]){
+  const {provider,seller,fareLabel,baggage,total,partial,legs}=quote
+  const id=JSON.stringify([provider,seller,fareLabel,baggage,total,!!partial,legs])
+  const group=merged.get(id)||new Map()
+  // An identical supplier offer supersedes a public estimate. Preserve
+  // different baggage, fare terms, and distinct public schedule IDs.
+  if(quote.sourceType==='supplier')group.set('supplier',quote)
+  else group.set(quote.scheduleId,quote)
+  merged.set(id,group)
+ }
+ return [...merged.values()].flatMap(group=>group.has('supplier')?[group.get('supplier')]:[...group.values()])
+}
+
+function mergeSources(previous=[],fresh=[]){
+ const result=new Map()
+ for(const source of [...previous,...fresh]){
+  if(source.status==='unconfigured')continue
+  const old=result.get(source.id)
+  const best=old?.status==='ok'&&source.status!=='ok'?old:source
+  const searchUrl=source.searchUrl||old?.searchUrl
+  result.set(source.id,searchUrl?{...best,searchUrl}:best)
+ }
+ return [...result.values()]
+}
+
+function alternativesFor(trip,nearby){
+ if((!trip.nearOrigin&&!trip.nearDestination)||trip.tripType==='multi')return []
+ const allowed=(id,base,enabled,list)=>id===base||
+  (enabled===true&&typeof id==='string'&&/^[A-Z]{3}$/.test(id)&&Array.isArray(list)&&list.includes(id))
+ const pairs=new Map()
+ for(const {origin,destination} of nearby?.alternatives||[]){
+  if(origin===destination||origin===trip.origin&&destination===trip.destination)continue
+  if(allowed(origin,trip.origin,trip.nearOrigin,nearby.origins)&&
+     allowed(destination,trip.destination,trip.nearDestination,nearby.destinations)){
+   pairs.set(origin+destination,{origin,destination})
+  }
+ }
+ return [...pairs.values()]
 }
 
 // One in-memory queue shared across tabs. A cancelled job never publishes a
@@ -124,31 +171,55 @@ export function createFlightScans(send=api){
  function clear(){
   clearTimeout(wake);wegoNext=0
   pending=[]
-  for(const row of rows)row.controller?.abort()
+  for(const row of rows){row.controller.abort();row.googleController?.abort()}
   rows=[]
   subscribers.forEach(fn=>fn())
  }
- function cancel(id){
+ function cancel(id,keepGoogle=false){
   const row=rows.find(r=>r.id===id)
   if(!row)return
-  row.controller?.abort()
-  pending=pending.filter(task=>task.row.id!==id)
-  replace(row,{busy:false,stopped:true,checking:[],waitUntil:0})
+  row.controller.abort()
+  if(!keepGoogle)row.googleController?.abort()
+  pending=pending.filter(task=>task.row.id!==id||keepGoogle&&task.mode==='google')
+  replace(row,{busy:false,stopped:true,checking:[],...(!keepGoogle&&{googleChecking:[],googleController:null}),waitUntil:0})
   pump()
  }
  function publish(rowsNext){
-  rows=rowsNext.filter((r,i)=>r.busy||i<8)
+  rows=rowsNext.filter((r,i)=>r.busy||r.googleChecking.length||i<8)
   subscribers.forEach(fn=>fn())
  }
- function imported(draft,plan,key,quotes){
+ function prioritize(row,key){
+  const matches=task=>task.row.id===row.id&&task.mode==='live'&&cellKey(task.group[0])===key
+  const first=pending.findIndex(task=>task.row.id===row.id&&task.mode==='live')
+  if(first<0)return
+  const selected=pending.filter(matches)
+  if(!selected.length)return
+  pending=pending.filter(task=>!matches(task))
+  pending.splice(first,0,...selected)
+ }
+
+ // A single public Google check follows the traveller's explicit choice.
+ // Never fetch a page just because a newly returned fare became cheapest.
+ // This uses the same two workers, but never waits for Wego's next window.
+ function focus(plan,key){
+  const row=rows.find(r=>r.key===plan.key)
+  if(!row||row.stopped||plan.cells.length<2)return
   const trip=plan.cells.find(t=>cellKey(t)===key)
   if(!trip)return
-  const old=rows.find(r=>r.key===plan.key)
-  const cell=old?.items[key]||{}
-  const imports=quotes?mergeQuotes(cell.imports,quotes.filter(v=>v.sourceType==='import'&&validOffer(v,trip))):[]
-  const items={...old?.items,[key]:{...cell,imports}}
-  if(old)replace(old,{items})
-  else if(imports.length)publish([{key:plan.key,id:Symbol(),draft,items,mode:'import',checking:[],sources:[],busy:false},...rows])
+  prioritize(row,key)
+  if(row.focused!==key)replace(row,{focused:key})
+  if(!row.focusGoogle||row.googleChecking.includes(key))return
+  if(row.channels.sites.includes('google')&&row.checking.includes(key))return
+  row.googleController?.abort()
+  pending=pending.filter(task=>task.row.id!==row.id||task.mode!=='google')
+  if(row.items[key]?.live?.googleChecked){
+   if(row.googleChecking.length)replace(row,{googleChecking:[],googleController:null})
+   return
+  }
+  const controller=new AbortController()
+  pending.unshift({row:{id:row.id,controller,wego:false},mode:'google',group:[trip]})
+  replace(row,{googleChecking:[key],googleController:controller})
+  pump()
  }
 
  // A slow or blocked site must never hold back prices from another. Publish
@@ -156,47 +227,61 @@ export function createFlightScans(send=api){
  async function prices(row,trip,current,signal){
   const key=cellKey(trip), {partners,sites,cursor}=row.channels
   const responses=new Map()
-  const initial=cursor||row.channels.batch?current().items[key]?.live:null
   const request=async id=>{
    const partner=id==='partners'
-   const body={...trip,...(row.total>1&&{scan:true}),...(!partner&&{provider:id}),...(cursor&&{cursor})}
+   const body={...trip,...(row.scan&&{scan:true}),...(!partner&&{provider:id}),...(cursor&&{cursor})}
    let data
    try{
     data=await send(partner?'/api/flights':'/api/flights/public',body,signal)
    }catch(e){
     if(signal.aborted||!current())return
-    data={sources:(partner?partners:[id]).map(site=>({id:site,name:site,status:'error',note:e.message})),quotes:[]}
+    data={sources:(partner?partners:[id]).map(site=>({id:site,name:site,status:'error',note:e.message})),quotes:[],status:e.status}
    }
    if(signal.aborted||!current())return
    responses.set(id,data)
-   const received=[...responses.values()]
-   const sources=received.flatMap(v=>v.sources||[]).filter(s=>s.status!=='unconfigured')
-   const answered=new Set(sources.map(s=>s.id))
-   const offers=received.flatMap(v=>v.quotes||[]).filter(v=>validOffer(v,trip))
-   const wego=responses.get('wego')
-   const seller=row.channels.seller
-   const live={
-    sellerNote:seller ? offers.length+' '+(offers.length===1?'price':'prices')+' from '+seller : '',
-    checkedSellers:[...new Set([...(initial?.checkedSellers||[]),...(seller&&offers.length?[seller]:[])])],
-    sellers:wego?.sellers||initial?.sellers,
-    sources:[...(initial?.sources||[]).filter(s=>!answered.has(s.id)),...sources],
-    quotes:initial?mergeQuotes(initial.quotes,offers):offers,
-    cursor:seller?initial?.cursor:wego?.cursor,
-    sellerCursor:seller?wego?.cursor:initial?.sellerCursor,
-    seller:seller||initial?.seller,searchUrl:initial?.searchUrl||wego?.searchUrl,
-    totalCandidates:wego?.totalCandidates||initial?.totalCandidates
+   const offers=(data.quotes||[]).filter(v=>validOffer(v,trip))
+   const wego=id==='wego',google=id==='google',seller=row.channels.seller
+   // Read after awaiting to keep independently arriving providers, including
+   // the selected-day Google worker, without overwriting primary seller links.
+   const items=current().items,prior=items[key]?.live
+   const sources=mergeSources(prior?.sources,data.sources)
+   const live={...prior,sources,quotes:mergeQuotes(prior?.quotes,offers),
+    checkedSellers:[...new Set([...(prior?.checkedSellers||[]),...(seller&&offers.length?[seller]:[])])],
+    ...(data.nearby&&(wego||!prior?.nearby)&&{nearby:data.nearby}),
+    ...(google&&{googleChecked:true,googleSearchUrl:data.searchUrl||sources.find(s=>s.id==='google')?.searchUrl}),
+    ...(wego&&{
+     sellerNote:seller ? offers.length+' '+(offers.length===1?'price':'prices')+' from '+seller : '',
+     sellers:data.sellers||prior?.sellers,
+     cursor:seller?prior?.cursor:data.cursor,
+     sellerCursor:seller?data.cursor:prior?.sellerCursor,
+     seller:seller||prior?.seller,searchUrl:prior?.searchUrl||data.searchUrl,
+     totalCandidates:prior?.totalCandidates||data.totalCandidates
+    })
    }
-   const items=current().items
    replace(row,{items:{...items,[key]:{...items[key],live}}})
   }
   if(!row.channels.batch)await Promise.all([...(partners.length?['partners']:[]),...sites].map(request))
   if(signal.aborted||!current())return
   const snapshot=()=>current().items[key].live
-  let wegoWaitMs=responses.get('partners')?.wegoWaitMs??responses.get('wego')?.wegoWaitMs
+  const result=responses.get('wego')
+  let wegoWaitMs=Math.max(responses.get('partners')?.wegoWaitMs||0,result?.wegoWaitMs||0)||undefined
+  const issue=result?.sources?.find(s=>s.id==='wego')
+  // Only the public Wego client returns a wait after an actual throttle.
+  // The signed-in connection may instead preannounce a future quota window.
+  const pause=result?.status===429||result?.status===408||!!result?.wegoWaitMs||
+   issue?.status==='error'&&/timed? ?out|timeout|paused|rate limit/i.test(issue.note||'')
+  const extras=cursor||row.channels.batch||pause?[]:alternativesFor(trip,result?.nearby)
+  if(extras.length){
+   // Only follow server-approved airport pairs. The API independently
+   // verifies each requested pair against the same provider list.
+   for(const alternative of extras)pending.push({row,mode:'live',group:[trip],alternative})
+   if(current().focused===key)prioritize(row,key)
+   replace(row,{total:current().total+extras.length})
+  }
   // A public Wego results page generally contains only the cheapest seller
   // on each flight. Expand two other sellers automatically on a single
   // date. Checking all the others is an explicit, cancellable action.
-  if(!cursor&&row.total===1&&sites.includes('wego')&&!wegoWaitMs){
+  if(!cursor&&!row.scan&&!extras.length&&sites.includes('wego')&&!wegoWaitMs&&!pause){
    const base=snapshot()
    const known=new Set(base.quotes.filter(v=>v.provider==='Wego').map(v=>v.seller))
    const remaining=(base.sellers||[]).filter(s=>!base.checkedSellers?.includes(s.name))
@@ -230,35 +315,66 @@ export function createFlightScans(send=api){
    const sellerNote=missed?'Some Wego sellers were unavailable. Refresh fares to check again.':row.channels.batch?'Checked each available Wego seller. More results may be available on later pages.':''
    replace(row,{broker:null,items:{...items,[key]:{...items[key],live:{...snapshot(),sellerNote}}}})
   }
-  return {...snapshot(),wegoWaitMs}
-
+  return {...snapshot(),wegoWaitMs,pause}
  }
 
- async function worker({row,group,mode}){
+ async function worker({row,group,mode,alternative}){
   const {signal}=row.controller
   const current=()=>rows.find(r=>r.id===row.id)
   const keys=group.map(cellKey)
   if(signal.aborted||!current())return
-  replace(row,{waitUntil:0,checking:[...current().checking,...keys]})
+  const google=mode==='google'
+  if(!google)replace(row,{waitUntil:0,checking:[...current().checking,...keys]})
   const web=mode==='web'
   // Free the worker immediately even if a transport delays its abort reply.
   let release
   const stopped=new Promise(resolve=>{release=()=>resolve(null)})
   signal.addEventListener('abort',release,{once:true})
   try{
+   if(google){
+    const [trip]=group,[key]=keys
+    let data
+    try{
+     data=await Promise.race([send('/api/flights/public',{...trip,provider:'google'},signal),stopped])
+    }catch(e){
+     data={sources:[{id:'google',name:'Google Flights',status:'error',note:e.message}]}
+    }
+    if(signal.aborted||!current())return
+    const source=data.sources?.find(s=>s.id==='google')||{id:'google',name:'Google Flights',status:'empty'}
+    const fresh=(data.quotes||[]).filter(v=>v.sourceType==='public'&&['Google','Google Flights'].includes(v.provider)&&validOffer(v,trip))
+    const {items}=current(),prior=items[key]?.live
+    const live={...prior,quotes:mergeQuotes(prior?.quotes,fresh),googleChecked:true,
+     googleSearchUrl:data.searchUrl||source.searchUrl,nearby:prior?.nearby||data.nearby,
+     sources:mergeSources(prior?.sources,[source])}
+    replace(row,{items:{...items,[key]:{...items[key],live}},
+     ...(source.status==='unavailable'&&{focusGoogle:false})})
+    return
+   }
    const path=web?'/api/flights/research':'/api/flights'
-   const body=web?(group.length===1?group[0]:{trips:group}):{...group[0],...(row.total>1&&{scan:true})}
-   const result=!web&&row.channels?prices(row,group[0],current,signal):send(path,body,signal)
+   const exact=web&&group.map(({nearOrigin,nearDestination,...trip})=>trip)
+   const body=web?(group.length===1?exact[0]:{trips:exact}):{...group[0],...(row.scan&&{scan:true})}
+   const result=alternative?send('/api/flights/public',{...body,provider:'wego',alternative},signal):
+    !web&&row.channels?prices(row,group[0],current,signal):send(path,body,signal)
    const data=await Promise.race([result,stopped])
    if(signal.aborted||!current())return
    if(row.wego&&Number.isFinite(data.wegoWaitMs)){
-    wegoNext=Date.now()+Math.min(86400000,Math.max(0,data.wegoWaitMs))+150
+    wegoNext=Math.max(wegoNext,Date.now()+Math.min(86400000,Math.max(0,data.wegoWaitMs))+150)
    }
    const items={...current().items}
    for(const trip of group){
     const key=cellKey(trip)
     const quotes=(data.quotes||[]).filter(v=>validOffer(v,trip))
-    if(web||!row.channels)items[key]={...items[key],error:'',[mode]:{quotes,sources:web?[]:data.sources||[]}}
+    if(alternative){
+     const prior=items[key].live
+     const extra=quotes.filter(v=>v.provider==='Wego'&&v.sourceType==='public'&&
+      v.legs[0].from===alternative.origin&&v.legs[0].to===alternative.destination)
+     const live={...prior,quotes:mergeQuotes(prior.quotes,extra)}
+     if(prior.nearby&&data.sources?.some(s=>s.status==='error'||s.status==='unavailable')){
+      live.nearby={...prior.nearby,failed:[...(prior.nearby.failed||[]),alternative]}
+     }
+     if(extra.length)live.sources=mergeSources(prior.sources,[{id:'wego',name:'Wego',kind:'flight',status:'ok'}])
+     items[key]={...items[key],live}
+    }else if(web||!row.channels)items[key]={...items[key],error:'',[mode]:{quotes,sources:web?[]:data.sources||[]}}
    }
    const sources=web?[...new Map([...current().sources,...(data.sources||[])].map(v=>[v.url,v])).values()]:current().sources
    const listings=web?[...new Map([...(current().listings||[]),...(data.listings||[])].map(v=>[
@@ -266,22 +382,27 @@ export function createFlightScans(send=api){
    ])).values()]:current().listings
    replace(row,{items,sources,listings})
    const connected=(data.sources||[]).filter(s=>s.status!=='unconfigured')
-   if(!web&&connected.length&&connected.every(s=>s.status==='error'||s.status==='unavailable')&&
-     connected.every(s=>/rate limit|try again|too many|pause/i.test(s.note||''))){
+   if(data.pause||alternative&&(data.wegoWaitMs||connected.some(s=>s.status==='error'&&
+    !/no matching|could not return matching|has not returned fares/i.test(s.note||'')))){
+    replace(row,{error:'Wego paused further checks. Prices already found are still available.'})
+    cancel(row.id,true)
+   }else if(!web&&connected.length&&connected.every(s=>s.status==='error'||s.status==='unavailable')&&
+     connected.every(s=>/rate limit|too many|pause/i.test(s.note||''))){
     replace(row,{error:'Suppliers paused further checks. Try again later.'})
-    cancel(row.id)
+    cancel(row.id,true)
    }
   }catch(e){
    if(signal.aborted||!current())return
    const items={...current().items}
    for(const key of keys)items[key]={...items[key],error:e.message}
    replace(row,{items,error:e.message})
-   if([400,401,403,429,503].includes(e.status)||!e.status)cancel(row.id)
+   if([400,401,403,408,429,503].includes(e.status)||!e.status)cancel(row.id,true)
   }finally{
    signal.removeEventListener('abort',release)
-   if(!signal.aborted&&current()){
+   if(google&&!signal.aborted&&current())replace(row,{googleChecking:[],googleController:null})
+   if(!google&&!signal.aborted&&current()){
     const completed=current().completed+group.length
-    replace(row,{completed,busy:completed<row.total,checking:current().checking.filter(k=>!keys.includes(k))})
+    replace(row,{completed,busy:completed<current().total,checking:current().checking.filter(k=>!keys.includes(k))})
    }
   }
  }
@@ -317,6 +438,9 @@ export function createFlightScans(send=api){
   if(old?.busy)return
   const cells=only?plan.cells.filter(t=>cellKey(t)===only):plan.cells
   if(!cells.length)return
+  old?.googleController?.abort()
+  if(old)pending=pending.filter(task=>task.row.id!==old.id)
+  if(channels&&cells.length>1)channels={...channels,sites:channels.sites.filter(id=>id!=='google')}
   const items={...old?.items}
   for(const trip of cells){
    const key=cellKey(trip)
@@ -325,8 +449,12 @@ export function createFlightScans(send=api){
   }
   // Meter signed-in Wego requests, and run public-only date grids serially.
   // Other sources can still start while a separate public search finishes.
-  const meter=withWego||(!channels?.partners.length&&channels?.sites.includes('wego')&&cells.length>1)
-  const row={key:plan.key,channels,wego:meter&&mode==='live'&&draft.tripType!=='multi',
+  const near=cells[0].nearOrigin||cells[0].nearDestination
+  const meter=withWego||channels?.sites.includes('wego')&&(near||!channels.partners.length&&cells.length>1)
+  const focusGoogle=mode==='live'&&!!channels&&plan.cells.length>1&&draft.tripType!=='multi'&&
+   (channels.cursor||channels.batch?old?.focusGoogle:near||!channels.partners.includes('google'))
+  const row={key:plan.key,channels,wego:!!meter&&mode==='live'&&draft.tripType!=='multi',
+    scan:cells.length>1,focusGoogle,googleChecking:[],
     id:Symbol(),controller:new AbortController(),draft,items,mode,busy:true,checking:[],
     total:cells.length,completed:0,listings:mode==='web'?[]:old?.listings||[],sources:mode==='web'?[]:old?.sources||[]}
   const other=rows.filter(r=>r!==old)
@@ -334,7 +462,12 @@ export function createFlightScans(send=api){
   const size=mode==='web'?49:1
   for(let i=0;i<cells.length;i+=size)pending.push({row,mode,group:cells.slice(i,i+size)})
   publish([row,...other])
+  if(mode==='live'&&channels&&cells.length>1){
+   const anchor=cells.find(t=>cellKey(t)===draft.pinned)||
+    cells.find(t=>t.start===draft.start&&(!t.end||t.end===draft.end))||cells[0]
+   focus(plan,cellKey(anchor))
+  }
   pump()
  }
- return {imported,snapshot:()=>rows,subscribe:fn=>{subscribers.add(fn);return()=>subscribers.delete(fn)},clear,cancel,start}
+ return {focus,snapshot:()=>rows,subscribe:fn=>{subscribers.add(fn);return()=>subscribers.delete(fn)},clear,cancel,start}
 }

@@ -25,13 +25,15 @@ const present = x => typeof x === 'string' && x.trim().length > 0
 
 function validateTrip(input, flightOnly) {
   const { origin, destination, city, country, originCity, start, end, adults, rooms, currency, lat, lng, market = originMarket(origin),
-    returnAirport, multiStop, tripType = 'return', secondOrigin, secondDestination, scan = false } = input || {}
+    returnAirport, multiStop, nearOrigin = false, nearDestination = false, tripType = 'return', secondOrigin, secondDestination, scan = false } = input || {}
   const oneWay = tripType === 'oneway', multi = tripType === 'multi'
   const nights = !oneWay && date(start) && date(end) ? (Date.parse(end) - Date.parse(start)) / 86400000 : 0
   // Allow same-day departures anywhere on Earth. Supplier local cut-offs still apply.
   if ((!flightOnly && tripType !== 'return') || !['return','oneway','multi'].includes(tripType) ||
       (multi ? !code(secondOrigin) || !code(secondDestination) || secondOrigin === secondDestination :
         secondOrigin !== undefined || secondDestination !== undefined) ||
+      (flightOnly && (typeof nearOrigin !== 'boolean' || typeof nearDestination !== 'boolean' ||
+        (multi && (nearOrigin || nearDestination)))) ||
       typeof scan !== 'boolean' || (returnAirport !== undefined && (!code(returnAirport) || returnAirport === origin ||
         (flightOnly && returnAirport !== destination))) ||
       (multiStop !== undefined && typeof multiStop !== 'boolean') ||
@@ -49,7 +51,7 @@ function validateTrip(input, flightOnly) {
     throw Object.assign(new Error(publicMessage), { status: 400, publicMessage })
   }
   if (flightOnly) return { origin, destination, start, ...(!oneWay && {end}), adults, currency, market, tripType, scan,
-    ...(multi && {secondOrigin,secondDestination}) }
+    ...(nearOrigin && {nearOrigin}), ...(nearDestination && {nearDestination}), ...(multi && {secondOrigin,secondDestination}) }
   return { origin, destination, city, country, originCity, start, end, adults, rooms, currency, lat, lng, nights, market,
     ...(returnAirport && {returnAirport}), ...(multiStop && {multiStop}) }
 }
@@ -262,6 +264,7 @@ async function skyscanner(ctx, kind) {
   if (flight) {
     query.queryLegs = flightRoute(ctx.trip).map(l => leg(l.from,l.to,l.date))
     query.cabinClass = 'CABIN_CLASS_ECONOMY'
+    if (ctx.trip.nearOrigin) query.nearbyAirports = true
   } else {
     Object.assign(query, { rooms, entityId: String(ctx.skyId), checkinDate: skyDate(start), checkoutDate: skyDate(end) })
     body.initialPageSize = 10
@@ -356,7 +359,7 @@ async function wego(ctx, kind) {
     }).sort((a,b) => a.price.total-b.price.total).slice(0, flightLimit)
     if (!cards.length) return []
     if (interrupted) return cards.flatMap(card => wegoFlights(ctx.trip, card, null, dictionary, false))
-    const query = new URLSearchParams({searchId:created.searchId, currency})
+    const query = new URLSearchParams({searchId:created.searchId, currency,view:'detail'})
     const search = !ctx.trip.scan && optional(base + 'search-link?' + new URLSearchParams(params))
     // Wego trip IDs are opaque. Reuse the original search, deduplicate IDs
     // and fetch every seller on each selected trip in small parallel batches.
@@ -438,6 +441,8 @@ function flightSelection(rows, limit) {
 async function runSource(ctx, source, kind, links) {
   const { name, id, configured } = source
   const result = (status, note, quotes = []) => ({ source: { id, name, kind, status, note }, quotes })
+  if (id === 'skyscanner' && kind === 'flight' && configured && ctx.trip.adults>8)
+    return result('unavailable', 'Skyscanner supports up to eight adults.')
   if (id === 'wego' && ctx.trip.tripType === 'multi') {
     return result('unavailable', 'Wego supports one-way and return searches. Check multi-city flights on its site.')
   }
@@ -467,7 +472,7 @@ async function runSource(ctx, source, kind, links) {
       .sort(byPrice)
     const distinct = sorted.filter(item => {
       const identity = kind === 'flight' ? JSON.stringify([item.legs, item.seller?.toLowerCase(),
-        item.fareLabel?.toLowerCase(), Math.round(item.total*round)]) : item.title
+        item.fareLabel?.toLowerCase(), item.baggage, Math.round(item.total*round)]) : item.title
       if (seen.has(identity)) return false
       seen.add(identity)
       return true
@@ -486,7 +491,9 @@ async function runSource(ctx, source, kind, links) {
         ...(photo && { photo }),
         ...(kind === 'flight' && { airlines:item.airlines, legs:item.legs, linkType:item.linkType,
           partial:item.partial, ...(item.seller && {seller:item.seller}), ...(item.perAdult && {perAdult:item.perAdult}),
-          ...(item.fareLabel && {fareLabel:item.fareLabel}) }),
+          ...(item.fareLabel && {fareLabel:item.fareLabel}), ...(item.baggage && {baggage:item.baggage}),
+          ...(id==='skyscanner' && ctx.trip.nearOrigin &&
+            (item.legs[0].from!==origin || (item.legs.length===2 && item.legs[1].to!==origin)) && {nearOrigin:true}) }),
         currency, adults, ...(kind === 'hotel' && { rooms, nights }), url: item.url || fallback,
         checkedAt, note: item.note, subtotal: id === 'agoda' || (kind === 'hotel' && id === 'skyscanner')
       })

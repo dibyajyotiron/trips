@@ -105,3 +105,28 @@ test('unknown schedules remain separate with stable unique keys',()=>{
   assert.equal(rows.length,2)
   assert.notEqual(rows[0].key,rows[1].key)
 })
+
+test('seller filters keep matching segment schedules and never borrow another fare’s bag allowance',()=>{
+  const sparse={...leg,arrival:'2038-01-20T17:15',minutes:595,airlines:['IndiGo'],flightNumbers:[],stops:1,via:['BOM']}
+  const full={...sparse,carrierCode:'6E',flightNumbers:['6E 211','6E 312'],aircraft:['Airbus A320'],
+    layovers:[{airport:'BOM',minutes:180}],segments:[
+      {from:'CCU',to:'BOM',departure:sparse.departure,arrival:'2038-01-20T11:40',arrivalTerminal:'2'},
+      {from:'BOM',to:'DXB',departure:'2038-01-20T14:40',arrival:sparse.arrival,aircraft:'Airbus A320'}]}
+  const offer=quote('Wego',820,{legs:[sparse]})
+  const detailed=quote('Google',930,{legs:[full],seller:'Agency B',baggage:{checked:'20 kg'}})
+  const rows=groupFlights([offer,detailed])
+  assert.equal(rows.length,1)
+  const [filtered]=selectFlights(rows,{seller:'Agency A'})
+  assert.deepEqual(filtered.legs,[full])
+  assert.ok(filtered.matchedByTime)
+  assert.equal(filtered.offers.length,1)
+  assert.equal(filtered.offers[0].baggage,undefined)
+  assert.equal(filtered.bySite.size,1)
+  assert.equal(offer.legs[0].aircraft,undefined)
+  assert.equal(detailed.baggage.checked,'20 kg')
+  for(const patch of [{from:'DEL'},{to:'AUH'},{via:['DEL']},{layovers:[{airport:'BOM',minutes:240}]},
+    {segments:[{...full.segments[0],arrival:'2038-01-20T10:40'},full.segments[1]]}]){
+    const distinct=quote('Skyscanner',760,{legs:[{...full,...patch}]})
+    assert.equal(groupFlights([distinct,detailed]).length,2)
+  }
+})

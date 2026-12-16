@@ -465,7 +465,12 @@ function googleFixture(type='return') {
 
 test('Google checks the selected two legs and each single-booking seller without exposing tokens or checkout data', async () => {
   const mock=googleFixture()
+  mock.state.booking_options[0].together.baggage_prices=['1 free carry-on','1st checked bag: 30','<untrusted>']
+  mock.state.selected_flights[0].flights[0].airplane='Airbus A321'
   const {quotes}=await mock.flights()
+  assert.deepEqual(quotes[0].baggage,{cabin:'1 free carry-on',checked:'1st checked bag: 30'})
+  assert.equal(quotes[1].baggage,undefined)
+  assert.deepEqual(quotes[0].legs[0].aircraft,['Airbus A321'])
   assert.equal(mock.calls.length,3)
   assert(mock.calls.every(c=>c.url.searchParams.get('sort_by')==='2'))
   assert.equal(mock.calls[1].url.searchParams.get('departure_token'),'private-out')
@@ -688,8 +693,13 @@ test('one-way comparison keeps the same connecting flight and every seller acros
     'Economy Flex','Agency-protected self-transfer',undefined,'Refundable'])
   for(const q of quotes){
     assert(q.currency==='AED' && q.adults===2 && q.market==='IN' && !q.partial && q.oneWay)
-    assert.deepEqual(q.legs[0],{from:'CCU',to:'DXB',departure:time('07'),arrival:time('14'),stops:1,minutes:510,
-      via:['BOM'],airlines:['Example'],flightNumbers:['6E 15','6E 55']})
+    const {segments,layovers,...leg}=q.legs[0]
+    assert.deepEqual(leg,{from:'CCU',to:'DXB',departure:time('07'),arrival:time('14'),stops:1,minutes:510,
+      via:['BOM'],airlines:['Example'],flightNumbers:['6E 15','6E 55'],carrierCode:'6E'})
+    if(q.provider==='Google'){
+      assert.deepEqual(layovers,[{airport:'BOM',minutes:60}])
+      assert.equal(segments[1].flightNumber,'6E 55')
+    } else assert.equal(segments,undefined)
   }
   assert.equal(mock.calls.length,8)
   assert(!JSON.stringify(quotes).includes('private-value'))
@@ -770,4 +780,78 @@ test('a full search retains more than 150 seller prices and prioritizes distinct
   assert.equal(quotes.length,1000)
   assert.equal(quotes.at(-1).legs[0].departure,trip.start+'T12:15')
   assert.match(sources.find(s=>s.id==='skyscanner').note,/1000 of 1002/)
+})
+
+test('nearby airports are opt-in and apply only to the supported side of the Skyscanner query', async()=>{
+  assert.equal(validateFlightTrip({...trip,nearDestination:true}).nearDestination,true)
+  assert.ok(!('nearOrigin' in validateFlightTrip({...trip,nearOrigin:false})))
+  for(const bad of [{nearOrigin:1},{nearDestination:'yes'},{tripType:'multi',nearOrigin:true,secondOrigin:'NRT',secondDestination:'JFK'}])
+    assert.throws(()=>validateFlightTrip({...trip,...bad}))
+  const results=skyRoute()
+  results.places.a.iata='XYZ'
+  results.legs.out.segmentIds=['a','b']
+  results.legs.out.stopCount=1
+  results.places.via={iata:'BOM'}
+  results.segments={
+    a:{marketingCarrierId:'EX',marketingFlightNumber:'12',originPlaceId:'a',destinationPlaceId:'via',
+      departureDateTime:results.legs.out.departureDateTime,arrivalDateTime:trip.start+'T11:00'},
+    b:{marketingCarrierId:'EX',marketingFlightNumber:'13',originPlaceId:'via',destinationPlaceId:'b',
+      departureDateTime:trip.start+'T12:15',arrivalDateTime:results.legs.out.arrivalDateTime}
+  }
+  const price=pricingOptionFare=>({price:{amount:'40500',unit:'PRICE_UNIT_CENTI'},items:[{}],pricingOptionFare})
+  results.itineraries={a:{legIds:['out','back'],pricingOptions:[price({cabinBaggage:{assessment:'ASSESSMENT_INCLUDED',
+    weight:'7 kg',pieces:1},checkedBaggage:{assessment:'ASSESSMENT_FEE'}}),price({checkedBaggage:{assessment:'ASSESSMENT_UNKNOWN'}})]}}
+  const mock=fixture({SKYSCANNER_API_KEY:key},()=>({status:'RESULT_STATUS_COMPLETE',content:{results}}))
+  assert.equal((await mock.flights(trip)).quotes.length,0)
+  const {quotes}=await mock.flights({...trip,nearOrigin:true,nearDestination:true})
+  assert.equal(mock.calls[1].body.query.nearbyAirports,true)
+  assert.equal(quotes.length,2)
+  assert.equal(quotes[0].origin,trip.origin)
+  assert.equal(quotes[0].legs[0].from,'XYZ')
+  assert.equal(quotes[0].legs[1].to,'XYZ')
+  assert.equal(quotes[0].nearOrigin,true)
+  assert.equal(quotes[0].nearDestination,undefined)
+  assert.deepEqual(quotes[0].legs[0].layovers,[{airport:'BOM',minutes:75}])
+  assert.deepEqual(quotes[0].baggage,{cabin:'1 piece · 7 kg',checked:'Extra fee'})
+  assert.equal(quotes[1].baggage,undefined)
+  results.places.b.iata='HKT'
+  assert.equal((await mock.flights({...trip,nearOrigin:true,nearDestination:true})).quotes.length,0)
+  const disabled=fixture({SKYSCANNER_API_KEY:key},()=>assert.fail('invalid party reached provider'))
+  await disabled.flights({...trip,adults:9})
+  assert.equal(disabled.calls.length,0)
+})
+
+test('Wego detail view keeps each fare’s bags separate and calculates a same-airport overnight connection',async()=>{
+  const input={...trip,tripType:'oneway',end:undefined}
+  const tomorrow=year+'-02-02'
+  const via={code:'DEL'},from={code:trip.origin},to={code:trip.destination}
+  const airline={name:'Example Air',code:'EX',logoUrl:'https://example.invalid/private'}
+  const departsAt=trip.start+'T20:00:00+05:30',arrivesAt=tomorrow+'T07:30:00+07:00'
+  const segments=[
+    {from,to:via,departsAt,arrivesAt:trip.start+'T22:00:00+05:30',airline,flightNumber:'EX101',aircraft:'A320',transportType:'FLIGHT'},
+    {from:via,to,departsAt:tomorrow+'T02:00:00+05:30',arrivesAt,airline,flightNumber:'EX102',aircraft:'Boeing 737'}
+  ]
+  const detail={tripId:'trip',legs:[{from,to,departsAt,arrivesAt,stops:1,durationMinutes:600,segments}],
+    fares:[{price:{total:4100},provider:{name:'Agency'},baggage:{checked:'2 × 23 kg',cabin:'7 kg'}},
+      {price:{total:4200},provider:{name:'Other'},baggage:{checked:'<bad>'}}]}
+  const mock=fixture({WEGO_ACCESS_TOKEN:key},({url,method})=>{
+    if(method==='POST')return {searchId:'s'}
+    if(url.pathname.includes('/trips/')){assert.equal(url.searchParams.get('view'),'detail');return detail}
+    if(url.pathname.endsWith('/search-link'))return {}
+    return {searchId:'s',currencyCode:'INR',metadata:{snapshotFareCount:2,snapshotTripCount:1},
+      results:[{tripId:'trip',legs:[wegoRoute()[0]],price:{total:4100}}]}
+  })
+  const {quotes}=await mock.flights(input)
+  assert.equal(quotes.length,2)
+  assert.equal(quotes[0].seller,'Agency')
+  assert.deepEqual(quotes[0].baggage,{cabin:'7 kg',checked:'2 × 23 kg'})
+  assert.equal(quotes[1].baggage,undefined)
+  const l=quotes[0].legs[0]
+  assert.deepEqual(l.aircraft,['A320','Boeing 737'])
+  assert.deepEqual(l.layovers,[{airport:'DEL',minutes:240}])
+  assert.equal(l.segments[1].minutes,240)
+  assert.equal(l.segments[0].carrierCode,'EX')
+  assert.doesNotMatch(JSON.stringify(quotes),/private|bad/)
+  segments[0].transportType='BUS'
+  assert.equal((await mock.flights(input)).quotes.length,0)
 })

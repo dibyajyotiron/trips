@@ -180,3 +180,38 @@ test('after a good snapshot, a failed or mismatched poll keeps the earlier fares
     if (failure.status === 429) assert(out.wegoWaitMs > 0)
   }
 })
+
+test('a settled paged grid reads missing nonstops within three calls and preserves only reported facts',async()=>{
+  const full={...result,metadata:{...result.metadata,hasMore:true}}
+  const direct={...item,tripId:'nonstop',pricePerPerson:401,
+    legs:[{...leg,stopsCount:0,airlineCode:'6E',flightNumber:123,aircraft:'Airbus A320'}],
+    baggage:{cabin:'7 kg',checked:'<unsafe>'}}
+  const mockScan=mock(created,full,{...result,trips:[direct]})
+  const {quotes}=await mockScan.run({...trip,scan:true})
+  assert.equal(mockScan.calls.length,3)
+  assert.deepEqual(mockScan.calls[2].args.filters,{stops:[0]})
+  assert.equal(quotes.length,2)
+  assert.equal(quotes[0].baggage,undefined)
+  assert.deepEqual(quotes[1].legs[0].flightNumbers,['6E 123'])
+  assert.deepEqual(quotes[1].legs[0].aircraft,['Airbus A320'])
+  assert.deepEqual(quotes[1].baggage,{cabin:'7 kg'})
+})
+
+test('optional public segments use airport-local times and reject mismatched chains', async()=>{
+  const d=trip.start,next=year+'-01-21'
+  const segment=(from,to,departure,arrival,minutes,number)=>({
+    departureAirportCode:from,arrivalAirportCode:to,departureDateTime:departure,arrivalDateTime:arrival,
+    airlineCode:'EX',designatorCode:number,durationMinutes:minutes,departureTerminal:'2A'
+  })
+  const segments=[segment('CCU','HYD',d+'T22:30',next+'T00:30',120,'EX22'),
+    segment('HYD','DXB',next+'T08:00',next+'T10:30',240,'EX23')]
+  const page={...result,trips:[{...item,legs:[{...leg,segments}]}]}
+  const read=async()=>(await mock(created,page).run()).quotes[0].legs[0]
+  const details=await read()
+  assert.deepEqual(details.flightNumbers,['EX22','EX23'])
+  assert.deepEqual(details.layovers,[{airport:'HYD',minutes:450}])
+  assert.equal(details.segments[1].departureTerminal,'2A')
+  segments[1].departureAirportCode='DEL'
+  assert.equal((await read()).layovers,undefined)
+  assert.deepEqual((await read()).flightNumbers,[])
+})

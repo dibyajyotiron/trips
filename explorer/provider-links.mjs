@@ -12,7 +12,7 @@ const validDate = date => typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test
 const airport = code => typeof code === 'string' && /^[a-z]{3}$/i.test(code) ? code.toUpperCase() : ''
 export function providerLinks({ origin, destination, returnAirport = destination, city, country, start, end,
   adults = 1, rooms = Math.ceil(adults / 2), currency = 'INR', market, multiStop = false,
-  tripType = 'return', secondOrigin, secondDestination }) {
+  tripType = 'return', secondOrigin, secondDestination, nearOrigin, nearDestination }) {
   if (!['oneway', 'return', 'multi'].includes(tripType)) return []
   const oneWay = tripType === 'oneway'
   const multi = tripType === 'multi'
@@ -31,11 +31,16 @@ export function providerLinks({ origin, destination, returnAirport = destination
     secondOrigin:back,secondDestination:last,market:region
   }))
   const day = date => date.replaceAll('-', '').slice(2)
+  // Skyscanner's website can expand either endpoint of a route. Its Live
+  // Prices API has different fields. Keep split journeys airport-specific.
+  // https://developers.skyscanner.net/docs/referrals/flights-parameters
   const sky = (a, b, date, inbound) => link('skyscanner', 'Skyscanner' + (split ? ' · ' + a + ' → ' + b : ''),
     'flight', 'https://' + skyHost(region) + '/transport/flights/' +
     [a.toLowerCase(), b.toLowerCase(), day(date), ...(inbound ? [day(inbound)] : [])].join('/') + '/', {
       adults, adultsv2: adults, cabinclass: 'economy', rtn: inbound ? 1 : 0, currency,
-      market: skyMarket(region), locale: 'en-GB', sortby: 'cheapest'
+      market: skyMarket(region), locale: 'en-GB', sortby: 'cheapest',
+      ...(!split && nearOrigin === true && { outboundaltsenabled: true }),
+      ...(!split && nearDestination === true && { inboundaltsenabled: true })
     })
   // Only the Wego API issues a durable dated handoff. Open its local form
   // otherwise, never an editorial /cheapest-flights-... page. A multi-city

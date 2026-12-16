@@ -6,24 +6,36 @@ Open **Flights** to check a one-way flight, a round trip or two flights between 
 
 ## Compare the same flight
 
-Choose **Compare fares** for a single itinerary. Trips loads available results from each source independently. Open **2+ prices** to focus on competing offers. The summary above the list follows your airline, stop and seller filters. Each row shows the lowest offer from each site and uses any remaining space for additional sellers. Expand a row to see every offer received for that schedule.
+Choose **Compare fares** for a single itinerary or **Scan** for flexible dates. Select a date to see its offers while other dates continue loading. Once the scan finishes, **Check sellers** runs a more detailed search for that date.
 
-Trips compares airport-local departure and arrival times, the airports and stops on each leg, and flight numbers when available. Without flight numbers it requires a matching airline and stopovers to match across sites. Ambiguous schedules stay separate. Confirm flight numbers, connections and ticket conditions with the seller.
+- **Direct flights only** selects nonstops. The **Stops** filter also offers **1 stop** and **2+ stops**. On a return or multi-city trip the highest stop count on either leg determines the group.
+- **Duration & layovers** limits the journey time in each direction and the length of each connection. Connecting flights need known connection times to pass a layover filter. Nonstops remain eligible.
+- **Departure & arrival** uses the local time at each airport. You can set the second leg separately. Airport, airline, seller, source, baggage and maximum group price filters narrow the results further. A bag filter requires a reported allowance.
+- The date grid, lowest fare and site prices follow the active filters. **2+ prices** selects schedules with more than one offer. Sort the matching flights by **Cheapest**, **Fastest**, **Fewest stops** or **Departure**.
+
+Expand a flight to see the itinerary and each seller’s price. Trips compares airport-local times, routes, stops and flight numbers when available. A schedule match without flight numbers requires matching airlines and stopovers. Ambiguous matches stay separate. Aircraft, flight numbers, connection times, terminals and baggage appear where the provider supplies enough detail. Bag allowances can differ by seller on the same flight. Check fees, self-transfers and the final price before paying.
+
+**View fare** opens a supplier offer on an approved HTTPS domain. Offers can expire. A search link opens a fresh search. Verify dates, airports, currency and party size after a redirect.
+
+## Price sources
 
 | Source | Without a partner connection |
 | --- | --- |
-| **Wego** | The [public flight search](https://agents.wego.com/mcp/) supports one-way and round-trip fares, including date scans. For multiple adults, **≈** marks a group estimate calculated from the price per adult. Wego may still be gathering prices. |
-| **Google Flights** | A single-date check reads the initial public results page. One-way group fares can be compared directly. Round-trip listings that only describe the outbound flight appear as previews. The public page is skipped during a date scan. Regional redirects, consent pages or changes to the page may leave no results. |
-| **Skyscanner** | Open the regional search and choose **+ Add prices** in Trips. Paste a batch or type fares. Review dates and whether each amount is for the group or per person before adding. For automatic results, connect [Skyscanner Live Prices](https://developers.skyscanner.net/docs/getting-started/authentication). |
-| **Research with ChatGPT** | This optional search uses your ChatGPT plan and shows cited references separately. General advertised prices never rank as complete fares. A search can return useful links without an exact price. |
+| **Wego** | The [public flight search](https://agents.wego.com/mcp/) supports one-way and round-trip fares, including date scans. For multiple adults, **≈** marks a group estimate based on the price per adult. More fares may arrive as the scan progresses. |
+| **Google Flights** | A detailed check reads the first public results page. A flexible scan starts with the selected date or date pair. Selecting another date can trigger its own check. Trips does not load the public page for every cell automatically. One-way group fares can be compared directly. Outbound-only return prices are previews. Redirects, consent pages and changes to the page can leave no usable prices. |
+| **Skyscanner** | **Open search** takes you to the regional site. In-app prices require approved [Skyscanner Live Prices access](https://developers.skyscanner.net/docs/getting-started/authentication). |
+| **Research with ChatGPT** | This optional research uses your plan for the exact airports selected. It shows cited references separately. General advertised prices never rank as complete fares. |
 
-Use **+ Add fares** for any site. Imported prices are labelled and stay in the current window. For two-leg multi-city searches, enter a combined itinerary or connect Skyscanner or SerpApi. Trips never adds two independent one-way prices to guess a through fare.
+The grid ranks complete group offers. If a date has none, a qualifying cited price can appear as **Web** when filters are clear. A dash means no matching total is available for that cell. Some cells may still be queued. For multi-city comparisons, connect Skyscanner or SerpApi for complete two-leg fares. Trips never adds two separate one-way prices to estimate a through ticket.
 
-Choose **Scan** to compare flexible dates. Select a date in the grid and choose **Check sellers** for a more detailed check on that date. The site names open regional searches in your browser. Verify the dates, group and currency after redirects.
+## Nearby airports
 
-The grid uses complete supplier fares first. If no complete fare is available for a date, a qualifying public price can appear with a **Web** label. Incomplete schedules, unsettled results and outbound-only previews of longer journeys stay out of the comparison. **No quote** means Trips has no qualifying total for that date.
+For one-way and return flights, choose **Add nearby airports** separately under **From** and **To**. Multi-city searches always use the selected airports.
 
-A fare covers the whole group in the selected currency. Times are local to each airport. Check bags, payment fees, self-transfers and the final price with the seller. **View fare** opens a specific supplier offer on an approved HTTPS domain and can expire. **Search** opens a fresh search.
+- Trips looks up Google Flights’ published airport group for each selected city. If a guide is unavailable or omits the airport, Trips can use a dated copy of that city’s list from 16 December 2026. Without a matching group it keeps the selected airport alone. The results show which airport codes were considered.
+- Public Google Flights can check an airport group together. Public Wego accepts a single airport pair per search, so Trips queues the other pairs separately. Searches use up to five airports per side including the original. Checking both boxes can increase the work to 25 airport pairs per date combination. Some pairs may have no service or no available prices.
+- A regional Skyscanner link requests nearby airports on the selected sides. The site controls which it includes. The [Skyscanner Live Prices API](https://developers.skyscanner.net/docs/flights-live-prices/overview) supports nearby departures only. Connected Wego and SerpApi checks use the original airports.
+- Flight cards show the actual airports. Compare transfer costs and time before choosing an alternate. A nearby airport can be in another country, with different entry requirements.
 
 ## Booking market
 
@@ -40,7 +52,7 @@ Trips maps 488 airports to countries and offers 250 country and territory choice
 
 ## Connect a supplier
 
-Trips ships without supplier credentials. In Flights, a configured partner replaces the public check for that source. The trip planner only calls connected partners for supplier prices.
+Trips ships without supplier credentials. For exact airports in Flights, a configured partner replaces the public check for that source. Nearby searches can use both public results and connected partners. The trip planner only calls connected partners for supplier prices.
 
 - **Wego** — Open **Price connections → Sign in with Wego**. Complete sign-in on Wego’s site and return to the original Trips window within ten minutes. **Disconnect Wego** clears the interactive session.
 - **Other partners on Mac** — Open **Trips → Travel Partners…** and enter credentials issued for your integration. The app stores enabled settings in your macOS login Keychain. Saving restarts the local service and ends active sign-in sessions. Disable a partner and save to remove its stored settings.
@@ -49,7 +61,7 @@ Trips ships without supplier credentials. In Flights, a configured partner repla
 | Provider | Server configuration | Coverage |
 | --- | --- | --- |
 | Google results via SerpApi | `SERPAPI_KEY` | One-way, round trip and two-leg multi-city. A full check looks up sellers for the cheapest eligible selection and verifies the itinerary. Separate-ticket offers are excluded. Hotel results require one room and a reported tax-inclusive stay total. |
-| Skyscanner | `SKYSCANNER_API_KEY` and optionally `SKYSCANNER_HOTEL_IDS` | All three trip types. Trips keeps single-booking fares covering the requested legs. The browser opens separate searches for a multi-city route. Hotel pricing requires approved access and city IDs. Tax inclusion varies, so Trips labels hotel prices as subtotals. |
+| Skyscanner | `SKYSCANNER_API_KEY` and optionally `SKYSCANNER_HOTEL_IDS` | All three trip types for up to eight adults. Trips keeps single-booking fares covering the requested legs. The browser opens separate searches for a multi-city route. Hotel pricing requires approved access and city IDs. Tax inclusion varies, so Trips labels hotel prices as subtotals. |
 | Wego | Sign in with Wego or set `WEGO_ACCESS_TOKEN` | One-way and round trip. Trips reads up to 50 schedules ordered by price and requests seller details for the cheapest eligible trips. Other schedules appear as previews. Enter multi-city routes on Wego’s site. Hotel prices include reported extra nightly taxes. |
 | Agoda | `AGODA_SITE_ID`, `AGODA_API_KEY`, `AGODA_API_URL`, `AGODA_CITY_IDS` | Use the HTTPS Affiliate Lite endpoint assigned by Agoda. Only one-room stays with matching booking links qualify. The nightly rate times the number of nights is a pre-tax subtotal. |
 
@@ -57,7 +69,7 @@ The hotel ID maps are JSON objects keyed by three-letter airport codes. Values a
 
 ## Request counts and charges
 
-**Check the date count before starting a scan.** A flexible search can include up to 31 dates per leg. Each valid date combination counts separately. A public Wego scan makes up to three requests per date option. A single detailed public check can use up to five requests, including a separate page for nonstop flights. Trips then checks up to two additional sellers automatically. Select a seller or choose **Check more sellers** to request the first page for each remaining seller, one at a time. You can stop the search and keep the prices already returned. Each seller or extra page costs one public request and can return up to 50 candidates. Public Wego searches expire after ten minutes. Run **Compare fares** again to refresh. Google Flights uses one public page request per supported detailed check.
+**Check the date count before starting a scan.** A flexible search can include up to 31 dates per leg. Each valid date combination counts separately. A public Wego scan makes up to three requests per airport pair for each date option. A detailed public Wego check can use up to five requests per airport pair, including a separate page for nonstop flights. When there are no other airport pairs to check, Trips can also check up to two more sellers automatically. Select a seller or choose **Check more sellers** to request the first page for each remaining seller, one at a time. You can stop the search and keep the prices already returned. Each seller or extra page costs one public request and can return up to 50 candidates. Public Wego searches expire after ten minutes. Run **Compare fares** again to refresh. Google Flights uses one public results page per supported detailed check or newly selected date during a scan. Nearby searches can also request city guides.
 
 The table shows maximum requests to **connected partners** per option, including polls and seller details. Actual usage can be lower.
 
@@ -79,7 +91,7 @@ Connected supplier checks time out after 15 seconds per date option or destinati
 
 ## Privacy
 
-The flight finder shares the route, dates, trip type, number of adults, market and currency needed for each search. It excludes passport, residence, notes and personal context. Hotel checks may also send room counts, place names or coordinates. Suppliers and your browser may retain searches under their own policies.
+The flight finder shares the route, dates, trip type, number of adults, market and currency needed for each search. Nearby searches may also send a city name to Google Flights for the airport guide and the resulting airport pairs to flight sites. Trips excludes passport, residence, notes and personal context from flight searches. Hotel checks may also send room counts, place names or coordinates. Suppliers and your browser may retain searches under their own policies.
 
 On Mac, Trips passes partner settings to the local service through a private pipe. Wego sign-in uses OAuth with PKCE and a local callback tied to the initiating session. The access token stays in server memory until expiry, disconnect or shutdown, for up to eight hours. Trips discards identity and refresh tokens. A server-wide Wego token remains available until removed from configuration.
 

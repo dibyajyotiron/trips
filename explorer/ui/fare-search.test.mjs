@@ -2,7 +2,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {setImmediate as flush} from 'node:timers/promises'
 import {shift,today} from './planner.mjs'
-import {cellKey,createFlightScans,flightDraft,flightPlan,offersFor,scanSummary,validOffer} from './fare-search.mjs'
+import {cellKey,createFlightScans,fareChannels,flightDraft,flightPlan,offersFor,scanSummary,validOffer} from './fare-search.mjs'
 
 const start=shift(today(),35),end=shift(start,14)
 const draft={origin:'CCU',destination:'CDG',adults:3,currency:'USD',start,end,tripType:'return'}
@@ -193,8 +193,7 @@ test('only one metered Wego search starts until supplier capacity is known',asyn
  assert.equal(row(plan).busy,false)
 })
 
-test('public checks publish independently, import locally and extend Wego without losing another provider',async()=>{
- const {fareChannels}=await import('./fare-search.mjs')
+test('public checks publish independently and extend Wego without losing another provider',async()=>{
  const {scans,calls,row}=deferred()
  const plan=flightPlan(one),[t]=plan.cells,key=cellKey(t)
  const quote=(provider,total,seller)=>({...fare(t,total),provider,seller,sourceType:'public'})
@@ -208,9 +207,6 @@ test('public checks publish independently, import locally and extend Wego withou
  await flush()
  assert.deepEqual(totals(),[1200])
  assert.equal(row(plan).busy,true)
- const manual={...quote('Skyscanner',1100,'agency'),sourceType:'import'}
- scans.imported(one,plan,key,[manual,manual,{...manual,currency:'EUR'}])
- assert.deepEqual(totals(),[1100,1200])
  const wego=quote('Wego',900,'Wego')
  calls[0].resolve({quotes:[wego],cursor:'next',sellers:[{name:'Wego',cursor:'skip'},{name:'Air',cursor:'agency'}],sources:[{id:'wego',status:'ok'}]})
  await flush()
@@ -218,9 +214,8 @@ test('public checks publish independently, import locally and extend Wego withou
  calls[2].resolve({quotes:[quote('Wego',1000,'Air'),quote('Wego',90,'other')]})
  await flush()
  assert.equal(row(plan).busy,false)
- assert.deepEqual(totals(),[900,1000,1100,1200])
+ assert.deepEqual(totals(),[900,1000,1200])
  assert.equal(current().live.cursor,'next')
- scans.imported(one,plan,key,null)
  scans.start(one,plan,'live',key,false,{sites:['wego'],partners:[],cursor:'next'})
  assert.equal(calls.length,4)
  assert.equal(calls[3].body.cursor,'next')
@@ -240,8 +235,7 @@ test('public checks publish independently, import locally and extend Wego withou
  assert.equal(row(plan),undefined)
 })
 
-test('public prices never duplicate a connected provider and bulk scans skip the public Google page',async()=>{
- const {fareChannels}=await import('./fare-search.mjs')
+test('public prices never duplicate a connected provider and bulk scans skip the public Google page',()=>{
  const suppliers=['google','skyscanner','wego'].map(id=>({id,configured:true}))
  assert.deepEqual(fareChannels([],'return',true),{sites:['wego'],partners:[]})
  assert.deepEqual(fareChannels([],'multi'),{sites:[],partners:[]})
@@ -258,4 +252,313 @@ test('public guide prices stay separate across mismatched dates, groups and itin
  const ads=[generic,ad,...invalid.map(v=>({...ad,...v}))]
  assert.deepEqual(advertisementsFor(ads,t),[generic,ad])
  assert.equal(scanSummary(plan,{items:{[cellKey(t)]:{web:{quotes:ads}}}}).best,null)
+})
+
+test('nearby requests stay provider-defined and preserve the exact primary airports and date count',async()=>{
+ const d={...flexible,origin:'DXB',destination:'LHR'}
+ const expected=flightPlan(d)
+ const near=flightPlan({...d,nearDestination:true,nearOrigin:true})
+ assert.deepEqual(near.cells,expected.cells.map(t=>({...t,nearDestination:true,nearOrigin:true})))
+ assert.ok(near.cells.every(t=>t.market==='AE'))
+ assert.deepEqual(near.outbound,expected.outbound)
+ assert.deepEqual(near.inbound,expected.inbound)
+ assert.equal(flightPlan({...d,nearDestination:false,nearOrigin:false}).key,expected.key)
+ assert.equal(flightPlan({...d,nearDestination:'true',nearOrigin:1}).key,expected.key)
+ assert.equal(flightPlan({...multi,nearDestination:true,nearOrigin:true}).key,flightPlan(multi).key)
+ assert.equal(new Set([expected.key,near.key,flightPlan({...d,nearOrigin:true}).key,
+  flightPlan({...d,nearDestination:true}).key]).size,4)
+ const {scans,calls}=deferred()
+ scans.start(d,near,'web')
+ assert.deepEqual(calls[0].body.trips,expected.cells)
+ scans.clear()
+})
+
+test('each actual airport change requires permission from the traveller and provider on the correct side',()=>{
+ const [t]=flightPlan({...draft,destination:'DXB',nearDestination:true}).cells
+ const exact=fare(t,400)
+ const alternate={...exact,legs:[{...exact.legs[0],to:'AUH'},{...exact.legs[1],from:'AUH'}]}
+ assert.ok(validOffer(exact,t))
+ assert.ok(validOffer({...exact,nearDestination:undefined},t))
+ assert.ok(validOffer(alternate,t))
+ assert.ok(validOffer({...alternate,legs:[alternate.legs[0],exact.legs[1]]},t))
+ assert.ok(validOffer({...alternate,legs:[exact.legs[0],alternate.legs[1]]},t))
+ assert.ok(!validOffer(alternate,{...t,nearDestination:false}))
+ assert.ok(!validOffer({...alternate,nearDestination:false},t))
+ assert.ok(!validOffer({...alternate,destination:'AUH'},t))
+ for(const patch of [{from:'DEL'},{to:'CCU'},{to:'123'},{to:undefined},{to:'abc'},{to:'ABCX'}]){
+  assert.ok(!validOffer({...alternate,legs:[{...alternate.legs[0],...patch},alternate.legs[1]]},t))
+ }
+ const changedOrigin={...alternate,nearOrigin:true,legs:[{...alternate.legs[0],from:'DEL'},{...alternate.legs[1],to:'BOM'}]}
+ assert.ok(!validOffer(changedOrigin,t))
+ assert.ok(!validOffer({...changedOrigin,nearOrigin:false},{...t,nearOrigin:true}))
+ assert.ok(validOffer(changedOrigin,{...t,nearOrigin:true}))
+ const [m]=flightPlan(multi).cells
+ const multiFare=fare(m,200)
+ multiFare.legs[1].from='ORY'
+ assert.ok(!validOffer({...multiFare,nearDestination:true},{...m,nearDestination:true}))
+})
+
+const publicResult=(trip,provider,total)=>({
+ sources:[{id:provider.toLowerCase(),status:'ok'}],
+ quotes:[{...fare(trip,total),provider,sourceType:'public'}]
+})
+test('the public date matrix checks Google only for highlighted dates, independently of Wego',async()=>{
+ const {scans,calls,row}=deferred()
+ const d={...flexible,nearDestination:true}
+ const plan=flightPlan(d),[first,anchor]=plan.cells
+ const key=cellKey(anchor)
+ scans.start(d,plan,'live',null,false,fareChannels([],d.tripType,true))
+ const google=calls.find(c=>c.body.provider==='google'),wego=calls.find(c=>c.body.provider==='wego')
+ assert.equal(calls.length,2)
+ assert.deepEqual(google.body,{...anchor,provider:'google'})
+ assert.deepEqual(wego.body,{...anchor,provider:'wego',scan:true})
+ assert.deepEqual(row(plan).googleChecking,[key])
+ scans.focus(plan,key)
+ assert.equal(calls.length,2)
+ google.resolve(publicResult(anchor,'Google',750))
+ await flush()
+ assert.equal(row(plan).completed,0)
+ assert.deepEqual(row(plan).googleChecking,[])
+ assert.equal(scanSummary(plan,row(plan)).best.offer.total,750)
+ scans.focus(plan,key)
+ assert.equal(calls.length,2)
+ wego.resolve(publicResult(anchor,'Wego',850))
+ await flush()
+ assert.equal(row(plan).completed,1)
+ assert.deepEqual(offersFor(row(plan).items[key],anchor).fares.map(v=>v.total),[750,850])
+ assert.equal(row(plan).items[key].live.sources.length,2)
+ assert.equal(calls.length,2)
+ scans.focus(plan,cellKey(first))
+ assert.deepEqual(calls[2].body,{...first,provider:'google'})
+ scans.cancel(row(plan).id)
+ assert.ok(calls[2].signal.aborted)
+ calls[2].resolve(publicResult(first,'Google',550))
+ await flush()
+ assert.deepEqual(row(plan).googleChecking,[])
+ assert.equal(scanSummary(plan,row(plan)).best.offer.total,750)
+ scans.clear()
+})
+
+test('rapid manual selection cannot let late Google prices overwrite another date or lose Wego offers',async()=>{
+ const {scans,calls,row}=deferred()
+ const plan=flightPlan(flexible),[first,anchor,last]=plan.cells
+ scans.start(flexible,plan,'live',null,false,fareChannels([],flexible.tripType,true))
+ const google=calls.find(c=>c.body.provider==='google')
+ const wego=calls.find(c=>c.body.provider==='wego')
+ wego.resolve(publicResult(anchor,'Wego',980))
+ await flush()
+ scans.focus(plan,cellKey(last))
+ await flush()
+ assert.ok(google.signal.aborted)
+ assert.deepEqual(calls.at(-1).body,{...last,provider:'google'})
+ const superseded=calls.at(-1)
+ scans.focus(plan,cellKey(first))
+ await flush()
+ assert.ok(superseded.signal.aborted)
+ assert.deepEqual(calls.at(-1).body,{...first,provider:'google'})
+ google.resolve(publicResult(anchor,'Google',50))
+ superseded.resolve(publicResult(last,'Google',40))
+ calls.at(-1).resolve(publicResult(first,'Google',990))
+ await flush()
+ assert.equal(scanSummary(plan,row(plan)).best.offer.total,980)
+ assert.deepEqual(offersFor(row(plan).items[cellKey(first)],first).fares.map(v=>v.total),[990])
+ scans.clear()
+})
+
+test('connected Google grid checks do not create additional public pages or paid searches on focus',async()=>{
+ const {scans,calls,row}=deferred()
+ const plan=flightPlan(flexible)
+ scans.start(flexible,plan,'live',null,false,fareChannels([{id:'google',configured:true},{id:'wego',configured:true}],flexible.tripType,true))
+ const before=calls.length
+ scans.focus(plan,cellKey(plan.cells[2]))
+ assert.deepEqual(row(plan).googleChecking,[])
+ assert.equal(calls.length,before)
+ assert.ok(calls.every(c=>c.path==='/api/flights'))
+ scans.clear()
+})
+
+const route={...one,origin:'CCU',destination:'DXB',nearDestination:true}
+const alternate=destination=>({origin:route.origin,destination})
+const nearby={origins:['CCU'],destinations:['DXB','SHJ','AUH'],unresolved:[],
+ alternatives:[alternate('SHJ'),alternate('AUH')]}
+const nearResult=(trip,destination,total)=>{
+ const data=publicResult(trip,'Wego',total)
+ data.quotes[0].legs[0].to=destination
+ return data
+}
+
+test('provider-supplied alternatives share the Wego window and keep the original seller data',async t=>{
+ t.mock.timers.enable({apis:['Date','setTimeout'],now:Date.now()})
+ const {scans,calls,row}=deferred(),plan=flightPlan(route),[trip]=plan.cells
+ const live=()=>row(plan).items[cellKey(trip)].live
+ scans.start(route,plan,'live',null,false,fareChannels([],route.tripType,false,route))
+ assert.equal(calls.length,2)
+ const main=calls.find(c=>c.body.provider==='wego')
+ const google=calls.find(c=>c.body.provider==='google')
+ const page={...publicResult(trip,'Google',1100),nearby}
+ page.sources[0].searchUrl='https://www.google.com/travel/flights'
+ google.resolve(page)
+ await flush()
+ assert.deepEqual(live().nearby,nearby)
+ assert.equal(live().googleSearchUrl,page.sources[0].searchUrl)
+ const primary={...publicResult(trip,'Wego',1000),nearby,cursor:'first',sellers:[{name:'Air',cursor:'agent'}]}
+ main.resolve(primary)
+ await flush()
+ assert.equal(row(plan).total,3)
+ assert.equal(row(plan).completed,1)
+ assert.equal(row(plan).busy,true)
+ assert.equal(row(plan).scan,false)
+ t.mock.timers.tick(6199)
+ assert.equal(calls.length,2)
+ t.mock.timers.tick(1)
+ assert.deepEqual(calls[2].body,{...trip,provider:'wego',alternative:alternate('SHJ')})
+ calls[2].resolve({...nearResult(trip,'SHJ',900),cursor:'other',sellers:[],nearby})
+ await flush()
+ t.mock.timers.tick(6200)
+ assert.deepEqual(calls[3].body,{...trip,provider:'wego',alternative:alternate('AUH')})
+ const result=nearResult(trip,'AUH',740)
+ result.quotes.push(...nearResult(trip,'SHJ',200).quotes)
+ calls[3].resolve(result)
+ await flush()
+ assert.equal(row(plan).busy,false)
+ assert.equal(row(plan).completed,3)
+ assert.equal(row(plan).total,3)
+ assert.equal(live().cursor,'first')
+ assert.deepEqual(live().sellers,primary.sellers)
+ assert.equal(live().sources.find(s=>s.id==='google').searchUrl,page.sources[0].searchUrl)
+ assert.deepEqual(live().nearby,nearby)
+ assert.deepEqual(live().quotes.map(v=>v.total),[1100,1000,900,740])
+ assert.equal(scanSummary(plan,row(plan)).best.offer.legs[0].to,'AUH')
+ assert.equal(scanSummary(plan,row(plan)).priced,1)
+ scans.clear()
+})
+
+test('focused date and its alternatives precede other dates while preserving date scan controls',async t=>{
+ t.mock.timers.enable({apis:['Date','setTimeout'],now:Date.now()})
+ const {scans,calls,row}=deferred()
+ const d={...route,startMode:'around',startFlex:1}
+ const plan=flightPlan(d),[,anchor,last]=plan.cells
+ scans.start(d,plan,'live',null,false,fareChannels([],d.tripType,true,d))
+ calls.find(c=>c.body.provider==='google').resolve(publicResult(anchor,'Google',950))
+ calls.find(c=>c.body.provider==='wego').resolve({...publicResult(anchor,'Wego',900),nearby})
+ await flush()
+ assert.equal(row(plan).total,5)
+ assert.equal(row(plan).scan,true)
+ t.mock.timers.tick(6200)
+ assert.deepEqual(calls[2].body,{...anchor,scan:true,provider:'wego',alternative:alternate('SHJ')})
+ scans.focus(plan,cellKey(last))
+ assert.deepEqual(calls[3].body,{...last,provider:'google'})
+ calls[3].resolve(publicResult(last,'Google',1110))
+ calls[2].resolve(nearResult(anchor,'SHJ',845))
+ await flush()
+ t.mock.timers.tick(6200)
+ assert.deepEqual(calls[4].body,{...last,scan:true,provider:'wego'})
+ calls[4].resolve({...publicResult(last,'Wego',880),nearby})
+ await flush()
+ t.mock.timers.tick(6200)
+ assert.deepEqual(calls[5].body,{...last,scan:true,provider:'wego',alternative:alternate('SHJ')})
+ assert.equal(row(plan).total,7)
+ scans.cancel(row(plan).id)
+ assert.equal(calls[5].signal.aborted,true)
+ calls[5].resolve(nearResult(last,'SHJ',40))
+ await flush()
+ t.mock.timers.tick(30000)
+ assert.equal(calls.length,6)
+ assert.equal(scanSummary(plan,row(plan)).best.offer.total,845)
+ scans.clear()
+})
+
+for(const failure of ['paused','timeout','http'])test('nearby '+failure+' stops queued alternatives without dropping earlier results',async t=>{
+ t.mock.timers.enable({apis:['Date','setTimeout'],now:Date.now()})
+ const {scans,calls,row}=deferred(),plan=flightPlan(route),[trip]=plan.cells
+ scans.start(route,plan,'live',null,false,fareChannels([],route.tripType,false,route))
+ calls.find(c=>c.body.provider==='google').resolve(publicResult(trip,'Google',990))
+ calls.find(c=>c.body.provider==='wego').resolve({...publicResult(trip,'Wego',820),nearby})
+ await flush()
+ t.mock.timers.tick(6200)
+ if(failure==='paused')calls[2].resolve({wegoWaitMs:19000,sources:[{id:'wego',status:'unavailable'}]})
+ if(failure==='timeout')calls[2].resolve({sources:[{id:'wego',status:'error',note:'Could not fetch fares.'}]})
+ if(failure==='http')calls[2].reject(Object.assign(new Error('Timed out'),{status:408}))
+ await flush()
+ t.mock.timers.tick(100000)
+ assert.equal(calls.length,3)
+ assert.equal(row(plan).busy,false)
+ assert.ok(row(plan).stopped)
+ assert.equal(scanSummary(plan,row(plan)).best.offer.total,820)
+ scans.clear()
+})
+
+test('nearby partner checks add public coverage without repeating a paid search or duplicating results',async t=>{
+ t.mock.timers.enable({apis:['Date','setTimeout'],now:Date.now()})
+ const {scans,calls,row}=deferred(),plan=flightPlan(route),[trip]=plan.cells
+ const partners=['google','wego'].map(id=>({id,configured:true}))
+ const channels=fareChannels(partners,route.tripType,false,route)
+ assert.deepEqual(channels,{partners:['google','wego'],sites:['wego','google']})
+ scans.start(route,plan,'live',null,true,channels)
+ const google=publicResult(trip,'Google',900)
+ const wego=publicResult(trip,'Wego',850)
+ const restricted={...nearby,alternatives:[alternate('AUH'),alternate('AUH'),
+  alternate('DXB'),alternate('QQQ'),alternate('12!'),{origin:'DEL',destination:'SHJ'}]}
+ calls.find(c=>c.body.provider==='google').resolve({...google,searchUrl:'https://www.google.com/travel/flights'})
+ calls.find(c=>c.body.provider==='wego').resolve({...wego,nearby:restricted})
+ calls.find(c=>c.path==='/api/flights').resolve({quotes:[...google.quotes,...wego.quotes].map(v=>({...v,sourceType:'supplier'})),
+  sources:[{id:'google',status:'ok'},{id:'wego',status:'ok'}]})
+ await flush()
+ t.mock.timers.tick(6200)
+ assert.equal(calls.length,4)
+ assert.equal(calls[3].body.alternative.destination,'AUH')
+ calls[3].resolve(nearResult(trip,'AUH',700))
+ await flush()
+ const live=row(plan).items[cellKey(trip)].live
+ assert.equal(row(plan).total,2)
+ assert.equal(live.sources.length,2)
+ assert.equal(live.quotes.length,3)
+ assert.equal(live.quotes.filter(v=>v.sourceType==='supplier').length,2)
+ assert.equal(calls.filter(c=>c.path==='/api/flights').length,1)
+ scans.clear()
+})
+
+test('the same price with different baggage terms remains independently filterable',async()=>{
+ const {scans,calls,row}=deferred(),plan=flightPlan(one),[trip]=plan.cells
+ scans.start(one,plan,'live',null,false,fareChannels([],one.tripType))
+ const data=publicResult(trip,'Wego',720)
+ data.quotes.push({...data.quotes[0],baggage:{checked:'20 kg'}})
+ calls.find(c=>c.body.provider==='wego').resolve(data)
+ calls.find(c=>c.body.provider==='google').resolve({quotes:[]})
+ await flush()
+ assert.deepEqual(row(plan).items[cellKey(trip)].live.quotes.map(v=>v.baggage?.checked),[undefined,'20 kg'])
+ scans.clear()
+})
+
+test('failure to match one airport does not hide a fare from a later provider alternative',async t=>{
+ t.mock.timers.enable({apis:['Date','setTimeout'],now:Date.now()})
+ const {scans,calls,row}=deferred(),plan=flightPlan(route),[trip]=plan.cells
+ scans.start(route,plan,'live',null,false,fareChannels([],route.tripType,false,route))
+ calls.find(c=>c.body.provider==='google').resolve(publicResult(trip,'Google',940))
+ calls.find(c=>c.body.provider==='wego').resolve({...publicResult(trip,'Wego',850),nearby})
+ await flush()
+ t.mock.timers.tick(6200)
+ calls[2].resolve({sources:[{id:'wego',status:'error',note:'Wego could not return matching fares. Please retry.'}]})
+ await flush()
+ t.mock.timers.tick(6200)
+ assert.equal(calls[3].body.alternative.destination,'AUH')
+ calls[3].resolve(nearResult(trip,'AUH',680))
+ await flush()
+ assert.equal(scanSummary(plan,row(plan)).best.offer.total,680)
+ assert.equal(row(plan).completed,3)
+ scans.clear()
+})
+
+test('a Wego rate limit still pauses the nearby queue when Google already has fares',async t=>{
+ t.mock.timers.enable({apis:['Date','setTimeout'],now:Date.now()})
+ const {scans,calls,row}=deferred(),plan=flightPlan(route),[trip]=plan.cells
+ scans.start(route,plan,'live',null,false,fareChannels([],route.tripType,false,route))
+ calls.find(c=>c.body.provider==='google').resolve(publicResult(trip,'Google',810))
+ calls.find(c=>c.body.provider==='wego').resolve({sources:[{id:'wego',status:'error',note:'Wego paused further checks.'}],nearby,wegoWaitMs:12000})
+ await flush()
+ t.mock.timers.tick(50000)
+ assert.equal(calls.length,2)
+ assert.ok(row(plan).stopped)
+ assert.equal(scanSummary(plan,row(plan)).best.offer.total,810)
+ scans.clear()
 })

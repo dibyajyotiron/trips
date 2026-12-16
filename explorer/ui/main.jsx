@@ -50,7 +50,7 @@ function Main(){
  const flightRows=useSyncExternalStore(scans.subscribe,scans.snapshot)
  const [flight,setFlight]=useState(null)
  const lastFlightPlanner=useRef('')
- const scanning=flightRows.some(row=>row.busy)
+ const scanning=flightRows.some(row=>row.busy||row.googleChecking?.length)
  const awayFromPlanner=useRef(false),savedOwners=useRef(new Map()),scroll=useRef(new Map())
  const setSavedView=value=>{awayFromPlanner.current=value;setView(value?'saved':'explore')}
  const [seen,setSeen]=useState([])

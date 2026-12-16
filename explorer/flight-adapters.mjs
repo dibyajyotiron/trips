@@ -1,25 +1,13 @@
 // Keep only display-safe data. The supplier's booking/session IDs, tokens,
 // airline artwork and undated links have no place in the saved trip.
+import { enrichLeg, localTimestamp as timestamp, fareBags } from './flight-details.mjs'
+
 const list = value => Array.isArray(value) ? value : []
 const clean = value => typeof value === 'string' && value.trim().length <= 80 &&
   !/[<>\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]|https?:|www\./i.test(value) ? value.trim() : ''
 const names = values => [...new Set(values.map(clean).filter(Boolean))].slice(0, 12)
-const pad = x => String(x).padStart(2, '0')
 const count = x => Number.isSafeInteger(x) && x >= 0
 const fare = x => typeof x === 'number' && Number.isFinite(x) && x > 0
-
-// Departure dates are airport-local. A UTC conversion can change the day.
-function timestamp(input) {
-  if (input && typeof input === 'object') {
-    const {year, month, day, hour, minute} = input
-    if (![year, month, day, hour, minute].every(count)) return
-    input = year + '-' + pad(month) + '-' + pad(day) + 'T' + pad(hour) + ':' + pad(minute)
-  }
-  if (typeof input !== 'string') return
-  const match = /^(\d{4}-\d\d-\d\d)[T ]([01]\d|2[0-3]):([0-5]\d)(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)?$/.exec(input)
-  if (match && Number.isFinite(Date.parse(input.replace(' ','T'))) &&
-      new Date(match[1]).toISOString().slice(0,10) === match[1]) return match[1] + 'T' + match[2] + ':' + match[3]
-}
 
 // Airline prefixes can start with a number (for example 6E). Prefix only
 // a bare flight number and only with its own known marketing carrier.
@@ -53,13 +41,13 @@ export function matchesRoute(trip, legs) {
 }
 
 const journey = trip => trip.tripType === 'oneway' ? 'One way' : trip.tripType === 'multi' ? 'Multi-city' : 'Round trip'
-function flight(trip, legs, total, note, {seller, url, booking, partial, perAdult, fareLabel} = {}) {
+function flight(trip, legs, total, note, {seller, url, booking, partial, perAdult, fareLabel, baggage} = {}) {
   const airlines = names(legs.flatMap(l => l.airlines))
   seller = clean(seller)
   fareLabel = clean(fareLabel)
   return {title: (airlines[0] || seller || 'Economy') + ' · ' + legs[0].from + ' – ' + legs[0].to,
     total, note, url, airlines, legs, ...(seller && {seller}), ...(fare(perAdult) && {perAdult}),
-    ...(fareLabel && {fareLabel}),
+    ...(fareLabel && {fareLabel}), ...(baggage && {baggage}),
     linkType: booking && url ? 'booking' : 'search',
     partial: !!partial || !matchesRoute(trip,legs) || legs.some(l => !l.arrival || !l.airlines.length || l.stops == null)}
 }
@@ -75,7 +63,22 @@ function googleLeg(item, trip, back) {
     minutes:item.total_duration, stops:parts.length-1, airlines:parts.map(x=>x?.airline),
     via:parts.slice(0,-1).map(x=>x.arrival_airport?.id),
     numbers:parts.map(x=>x?.flight_number)})
-  if (leg && leg.departure.slice(0,10) === requested.date) return leg
+  if (!leg || leg.departure.slice(0,10) !== requested.date) return
+  const segments = parts.map(s=>({
+    from:s.departure_airport?.id,to:s.arrival_airport?.id,
+    departure:s.departure_airport?.time,arrival:s.arrival_airport?.time,
+    departureTerminal:s.departure_airport?.terminal,arrivalTerminal:s.arrival_airport?.terminal,
+    airline:s.airline,aircraft:s.airplane,minutes:s.duration,flightNumber:s.flight_number,
+    carrierCode:clean(s.flight_number).match(/^([A-Z0-9]{2})\s*\d/)?.[1]
+  }))
+  const connections = list(item.layovers).map(l=>({airport:l?.id, minutes:l?.duration}))
+  return enrichLeg(leg,segments,{connections})
+}
+
+function googleBags(item) {
+  const text = [...list(item.extensions),...list(item.baggage_prices)].map(clean)
+  return fareBags(text.find(x=>/\b(?:carry[ -]?on|cabin bag)/i.test(x)),
+    text.find(x=>/\bchecked (?:bag|luggage)/i.test(x)))
 }
 
 const googlePrice = (item, trip) => fare(item?.price) && (!item.currency || item.currency === trip.currency) &&
@@ -90,15 +93,15 @@ export function googleChoices(data, trip, back = false) {
     const value = back || trip.tripType === 'oneway' ? item.booking_token : item.departure_token
     const token = typeof value === 'string' && value.trim() && value.length <= 8192 ? value : undefined
     const leg = googleLeg(item,trip,back)
-    return leg ? [{leg, token, total:item.price, perAdult:item.price_per_person}] : []
+    return leg ? [{leg, token, total:item.price, perAdult:item.price_per_person, baggage:googleBags(item)}] : []
   }).sort((a,b) => a.total-b.total)
 }
 
 export function googleFlights(choices, trip, web) {
   const note = trip.tripType === 'oneway' ? 'One-way search. Confirm luggage and final fees on Google Flights.' :
     journey(trip) + ' search. Only the first leg is shown. Choose the next flight to confirm the total.'
-  return choices.map(({leg,total,perAdult}) => flight(trip,[leg], total, note,
-    {url:web, perAdult}))
+  return choices.map(({leg,total,perAdult,baggage}) => flight(trip,[leg], total, note,
+    {url:web, perAdult, baggage}))
 }
 
 // A search can match the two legs using the echoed departure token without
@@ -126,7 +129,7 @@ export function googleSellers(data, trip, out, back) {
     const item = option?.together
     if (option?.separate_tickets || !googlePrice(item,trip) || !clean(item.book_with)) return []
     return [flight(trip,legs, item.price, journey(trip) + ', one booking. Recheck this seller and total on Google Flights.',
-      {seller:item.book_with, perAdult:item.price_per_person, fareLabel:item.option_title})]
+      {seller:item.book_with, perAdult:item.price_per_person, fareLabel:item.option_title, baggage:googleBags(item)})]
   })
 }
 
@@ -139,17 +142,41 @@ function skyLeg(results, id) {
   const segments = list(l.segmentIds).map(key => results.segments?.[key]).filter(Boolean)
   const carrier = key => results.carriers?.[key]
   const ids = [...list(l.marketingCarrierIds), ...segments.map(s => s.marketingCarrierId)]
-  return direction({from:results.places?.[l.originPlaceId]?.iata, to:results.places?.[l.destinationPlaceId]?.iata,
+  const leg = direction({from:results.places?.[l.originPlaceId]?.iata, to:results.places?.[l.destinationPlaceId]?.iata,
     depart:l.departureDateTime, arrive:l.arrivalDateTime, minutes:l.durationInMinutes, stops:l.stopCount,
     airlines:ids.map(key => carrier(key)?.name || carrier(key)?.iata),
     via:segments.slice(0,-1).map(s => results.places?.[s.destinationPlaceId]?.iata),
     numbers:segments.map(s => flightNumber(s.marketingFlightNumber,carrier(s.marketingCarrierId)?.iata))})
+  const details = segments.map(s=>{
+    const c = carrier(s.marketingCarrierId)
+    return {from:results.places?.[s.originPlaceId]?.iata,to:results.places?.[s.destinationPlaceId]?.iata,
+      departure:s.departureDateTime,arrival:s.arrivalDateTime,minutes:s.durationInMinutes,
+      flightNumber:flightNumber(s.marketingFlightNumber,c?.iata),carrierCode:c?.iata,airline:c?.name,
+      operatedBy:s.operatingCarrierId!==s.marketingCarrierId ? carrier(s.operatingCarrierId)?.name : undefined}
+  })
+  return enrichLeg(leg,details,{code:carrier(ids[0])?.iata})
+}
+
+function skyBag(entry) {
+  if (entry?.assessment==='ASSESSMENT_FEE') return 'Extra fee'
+  if (entry?.assessment==='ASSESSMENT_NOT_INCLUDED') return 'Not included'
+  if (entry?.assessment!=='ASSESSMENT_INCLUDED') return
+  const pieces = count(entry.pieces) && entry.pieces>0 && entry.pieces<=9 ?
+    entry.pieces+(entry.pieces===1?' piece':' pieces') : ''
+  return [pieces,clean(entry.weight)].filter(Boolean).join(' · ') || 'Included'
 }
 
 export function skyFlights(results, trip, complete, link) {
   return Object.values(results.itineraries || {}).flatMap(it => {
     const legs = list(it?.legIds).map(id => skyLeg(results, id))
-    if (!matchesRoute(trip, legs)) return []
+    // Skyscanner only supports nearby origins. Require an actual airport
+    // on that side and keep both destination checks and all dates exact.
+    const alt = trip.nearOrigin && trip.tripType!=='multi' &&
+      (legs[0]?.from!==trip.origin || (legs.length===2 && legs[1]?.to!==trip.origin))
+    if (alt && ![legs[0]?.from,...(legs.length===2?[legs[1]?.to]:[])].every(x=>
+      typeof x==='string' && /^[A-Z]{3}$/.test(x) && x!==trip.destination)) return []
+    const route = alt ? {...trip,origin:legs[0].from,secondDestination:legs[1]?.to} : trip
+    if (!matchesRoute(route,legs)) return []
     return list(it.pricingOptions).flatMap(option => {
       const p = option?.price, items = list(option?.items)
       if (!units.has(p?.unit) || !/^\d+(\.\d+)?$/.test(p.amount) ||
@@ -160,9 +187,11 @@ export function skyFlights(results, trip, complete, link) {
       const url = link(items[0]?.deepLink)
       const fareLabel = option.transferType === 'TRANSFER_TYPE_SELF_TRANSFER' ? 'Unprotected self-transfer' :
         option.transferType === 'TRANSFER_TYPE_PROTECTED_SELF_TRANSFER' ? 'Agency-protected self-transfer' : ''
-      return [flight(trip, legs, Number(p.amount) / units.get(p.unit),
+      const extras = option.pricingOptionFare
+      const baggage = fareBags(skyBag(extras?.cabinBaggage),skyBag(extras?.checkedBaggage))
+      return [flight(route, legs, Number(p.amount) / units.get(p.unit),
         journey(trip) + ', one booking. Check baggage and transfer conditions.',
-        {seller, url, fareLabel, booking:true, partial:!complete || /PENDING|INCOMPLETE/.test(p.updateStatus || '')})]
+        {seller, url, fareLabel, baggage, booking:true, partial:!complete || /PENDING|INCOMPLETE/.test(p.updateStatus || '')})]
     })
   })
 }
@@ -171,17 +200,29 @@ export function wegoLegs(legs, dictionary = []) {
   const labels = new Map(list(dictionary).map(row => [row?.code || row?.value, row?.name]))
   return list(legs).map(l => {
     if (!l) return
-    const carriers = list(l.airlines)
+    const carriers = list(l.airlines), segments = list(l.segments)
+    if (segments.some(s=>s?.transportType && s.transportType!=='FLIGHT') ||
+        list(l.transportTypes).some(mode=>mode!=='FLIGHT')) return
     const airlines = carriers.map((a,i) => typeof a === 'object' ? a?.name || a?.code :
       l.airlinesDetail?.[i]?.name || labels.get(a) || a)
     if (!airlines.length) airlines.push(...list(l.airlinesDetail).map(a => a?.name || a?.code))
-    const segments = list(l.segments)
     const onlyCarrier = carriers.length === 1 ? carriers[0]?.code || carriers[0] : undefined
-    return direction({from:l.from, to:l.to, depart:l.departsAt, arrive:l.arrivesAt,
-      minutes:l.durationMinutes, stops:l.stops, airlines,
-      via:segments.slice(0,-1).map(s => s?.to || s?.arrivalAirportCode),
-      numbers:segments.map(s => flightNumber(s?.flightNumber || s?.marketingFlightNumber,
-        s?.marketingAirlineCode || s?.airlineCode || onlyCarrier))})
+    const parts = segments.map(s=>{
+      const carrier = s?.airline || s?.marketingCarrier
+      const carrierCode = carrier?.code || s?.marketingAirlineCode || s?.airlineCode || onlyCarrier
+      return {from:s?.from?.code || s?.from || s?.departureAirportCode,
+        to:s?.to?.code || s?.to || s?.arrivalAirportCode,departure:s?.departsAt,arrival:s?.arrivesAt,
+        flightNumber:flightNumber(s?.flightNumber || s?.marketingFlightNumber,carrierCode),
+        airline:carrier?.name || labels.get(carrierCode),carrierCode,minutes:s?.durationMinutes,
+        operatedBy:s?.operatedBy,aircraft:s?.aircraft}
+    })
+    if (!airlines.length) airlines.push(...parts.map(s=>s.airline || s.carrierCode))
+    const via = parts.slice(0,-1).map(s=>s.to)
+    const leg = direction({from:l.from?.code || l.from, to:l.to?.code || l.to, depart:l.departsAt, arrive:l.arrivesAt,
+      minutes:l.durationMinutes, stops:l.stops, airlines, via, numbers:parts.map(s=>s.flightNumber)})
+    // Wego's layoverMinutes is a total, so only use it for a single transfer.
+    const connections = l.stops===1 ? [{airport:via[0],minutes:l.layoverMinutes}] : []
+    return enrichLeg(leg,parts,{code:onlyCarrier,connections})
   })
 }
 
@@ -197,7 +238,8 @@ export function wegoFlights(trip, card, detail, dictionary, settled, web, bookin
   if (detail) {
     if (detail.tripId !== card.tripId || (detail.metadata?.currencyCode && detail.metadata.currencyCode !== trip.currency) ||
         (detail.currencyCode && detail.currencyCode !== trip.currency)) return []
-    legs = wegoLegs(detail.return ? [detail.outbound, detail.return] : [detail.outbound],dictionary)
+    const directions = detail.legs || (detail.return ? [detail.outbound, detail.return] : [detail.outbound])
+    legs = wegoLegs(directions,dictionary)
     fares = list(detail.fares).filter(f => wegoPrice(f?.price,trip))
   }
   if (!matchesRoute(trip, legs)) return []
@@ -209,6 +251,7 @@ export function wegoFlights(trip, card, detail, dictionary, settled, web, bookin
     const booking = bookingLink(row.handoffUrl)
     return flight(trip, legs, row.price.total, note, {url:booking || web, booking,
       fareLabel:row.refundable === true ? 'Refundable' : row.refundable === false ? 'Non-refundable' : '',
-      seller:clean(row.providerName) || row.providerCode, partial:!settled})
+      seller:clean(row.provider?.name) || clean(row.providerName) || row.providerCode, partial:!settled,
+      baggage:fareBags(row.baggage?.cabin,row.baggage?.checked)})
   })
 }

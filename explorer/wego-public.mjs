@@ -2,6 +2,7 @@
 // https://agents.wego.com/mcp/ · no sign-in, cookies or partner keys.
 import { createHash, randomBytes } from 'node:crypto'
 import { setTimeout as wait } from 'node:timers/promises'
+import { enrichLeg, fareBags } from './flight-details.mjs'
 import { flightRoute } from './flight-adapters.mjs'
 import { wegoHost } from './markets.mjs'
 import { validateFlightTrip } from './providers.mjs'
@@ -101,6 +102,12 @@ function validateSearch(data, trip, id, page) {
   return url
 }
 
+function designator(value, code) {
+  const n = Number.isInteger(value) ? String(value) : label(value)
+  if (/^(?:[A-Z][A-Z0-9]|[0-9][A-Z]) ?[0-9]{1,5}[A-Z]?$/.test(n)) return n
+  return typeof code==='string' && /^[A-Z0-9]{2}$/.test(code) && /^\d{1,5}[A-Z]?$/.test(n) ? code+' '+n : ''
+}
+
 function leg(item, expected) {
   const {from,to,date} = expected
   const {departureAirportCode, arrivalAirportCode, departureTime, arrivalTime, durationMinutes:minutes,
@@ -112,8 +119,23 @@ function leg(item, expected) {
       !Number.isSafeInteger(minutes) || minutes <= 0 || !Number.isInteger(stops) || stops < 0 || stops > 10) return
   const via = list(stopoverAirports).filter(s => typeof s === 'string' && /^[A-Z]{3}$/.test(s))
   const arrive = new Date(Date.parse(date)+dayOffset*86400000).toISOString().slice(0,10)
-  return {from,to,departure:date+'T'+departureTime,arrival:arrive+'T'+arrivalTime,minutes,stops,
-    ...(via.length && via.length === stops && {via}), airlines:[carrier], flightNumbers:[]}
+  const departure = date+'T'+departureTime, arrival = arrive+'T'+arrivalTime
+  const number = designator(item.flightNumber || item.designatorCode,airlineCode)
+  const parts = list(item.segments).slice(0,12).map(s=>({
+    from:s?.departureAirportCode,to:s?.arrivalAirportCode,departure:s?.departureDateTime,arrival:s?.arrivalDateTime,
+    minutes:s?.durationMinutes,carrierCode:s?.airlineCode,airline:s?.airlineName,aircraft:s?.aircraft,
+    flightNumber:designator(s?.designatorCode || s?.flightNumber,s?.airlineCode),
+    departureTerminal:s?.departureTerminal,arrivalTerminal:s?.arrivalTerminal
+  }))
+  if (!parts.length && !stops && (number || item.aircraft)) parts.push({from,to,departure,arrival,minutes,
+    carrierCode:airlineCode,airline:carrier,flightNumber:number,aircraft:item.aircraft})
+  const connections = stops===1 ? [{airport:via[0],minutes:item.layoverMinutes ?? item.stopoverDurationMinutes}] : []
+  const details = enrichLeg({from,to,departure,arrival,minutes,stops,
+    ...(via.length && via.length === stops && {via}), airlines:[carrier], flightNumbers:!stops && number ? [number] : []},
+    parts,{code:airlineCode,connections})
+  if (details.segments?.every(s=>s.flightNumber))
+    details.flightNumbers = details.segments.map(s=>s.flightNumber)
+  return details
 }
 
 function sellerFor(link, sellers) {
@@ -150,12 +172,13 @@ function prices(data, trip, search, url, selected) {
     const airlines = [...new Set(legs.flatMap(l => l.airlines))]
     const total = Math.round(perAdult*adults*round)/round
     if (total <= 0) return []
+    const baggage = fareBags(row.baggage?.cabin,row.baggage?.checked)
     const scheduleId = hash([legs, typeof row.tripId === 'string' ? row.tripId : null])
-    return [{ id:'wego-public-'+hash([scheduleId,seller,perAdult]), scheduleId,
+    return [{ id:'wego-public-'+hash([scheduleId,seller,perAdult,baggage]), scheduleId,
       provider:'Wego', kind:'flight', sourceType:'public', title:airlines[0]+' · '+origin+' – '+destination,
       origin,destination,start,...(end && {end}),tripType,market,currency,adults,
       oneWay:tripType === 'oneway', roundTrip:tripType === 'return',
-      perAdult,total,estimated:adults > 1,partial:false,airlines,legs,...(seller && {seller}),
+      ...(baggage && {baggage}), perAdult,total,estimated:adults > 1,partial:false,airlines,legs,...(seller && {seller}),
       url:(link || url).href, linkType:link ? 'booking' : 'search', checkedAt,
       note:(adults > 1 ? 'Group estimate based on Wego’s per-person fare. ' : '') +
         'Confirm baggage and the final total with the seller.' }]
@@ -176,7 +199,11 @@ export async function wegoPublicFares(input, {fetchImpl = fetch, signal, cursor,
     }
     const page = prior?.page || 1, seller = prior?.seller
     const common = {siteCode:market,currencyCode:currency,locale:'en',sorting:'price_asc',pageSize:50}
-    const call = args => request(fetchImpl,stop,{...common,...args})
+    let calls = 0
+    const call = args => {
+      calls++
+      return request(fetchImpl,stop,{...common,...args})
+    }
     let data, search = prior?.search
     if (prior) {
       data = await call({searchId:search.id, page, ...(seller && {filters:{bookingSites:[seller.code]}})})
@@ -215,7 +242,8 @@ export async function wegoPublicFares(input, {fetchImpl = fetch, signal, cursor,
     const quotes = prices(data,trip,search,url,seller)
     // A full page ordered by price can omit every nonstop on busy routes.
     // Ask for those separately on this same search, with no new creation.
-    if (!prior && !scan && data.status === 'complete' && data.metadata.hasMore &&
+    // In a scan only use remaining request budget after a settled snapshot.
+    if (!prior && (!scan || calls<3) && data.status === 'complete' && data.metadata.hasMore &&
         !quotes.some(q => q.legs.every(l => l.stops === 0))) {
       try {
         const direct = await call({searchId:search.id,page:1,filters:{stops:[0]}})

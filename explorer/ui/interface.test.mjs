@@ -944,12 +944,23 @@ test('a matrix follows the cheapest fare until a date is pinned, even across vie
  await click(button('Scan 49 date options'))
  assert.equal(calls.length,2)
  assert.equal(calls[0].body.scan,true)
- calls[0].finish([flightQuote(calls[0].body,'First',1900)])
+ const first=flightQuote(calls[0].body,'First',1900)
+ first.legs[0].stops=0
+ calls[0].finish([first])
  calls[1].finish([flightQuote(calls[1].body,'Best',1200)])
  await waitUntil(()=>$('.flight-low')?.textContent.includes('Best'))
  const cell=()=>$('.flight-grid [aria-pressed=true]')
  assert.equal(cell().textContent,'1,200Lowest')
- await click($('.flight-grid td button'))
+ await click('[aria-label="Direct flights only"]')
+ assert.equal(cell().textContent,'1,900Lowest')
+ assert.match($('.flight-low').textContent,/First/)
+ assert.match($('.fx-site.quoted').textContent,/1,900/)
+ assert.ok(!all('.flight-grid td button').some(el=>el.textContent.includes('1,200')))
+ await click('[aria-label="Direct flights only"]')
+ assert.equal(cell().textContent,'1,200Lowest')
+ // The queue prioritizes the selected day. Network order need not match
+ // chronological order, so pin the flight by its itinerary dates.
+ await click(all('.flight-grid td button').find(el=>el.getAttribute('aria-label').startsWith(first.start+' · '+first.end)))
  assert.equal(cell().textContent,'1,900')
  await click(button('Saved'));await click(button('Flights'))
  assert.equal(cell().textContent,'1,900')
@@ -976,54 +987,149 @@ test('native updater is shown only with its isolated bridge and reflects progres
  }
 })
 
-test('no-key price comparison, nonstop filtering, seller expansion and confirmed Skyscanner entry',async t=>{
+test('no-key flight comparison filters nearby arrivals, matches sellers and retains choices across Saved',async t=>{
  const {$,all,win,click,input,button,airport,calls}=await flightScreen(t,{provider:false})
  await airport('Arrival','DXB')
  await click(button('One way'))
  await input($('[aria-label="Flight currency"]'),'AED')
  await input($('[aria-label="Flight travellers"]'),'2')
- const prev=win.fetch
- const sent=[]
+ const near='[aria-label="Add nearby arrival airports"]',direct='[aria-label="Direct flights only"]'
+ const sky=()=>new URL($('.flight-sites a[href*="skyscanner"]').href)
+ const prev=win.fetch,sent=[]
  win.fetch=async (url,init)=>{
   if(url!=='/api/flights/public')return prev(url,init)
   const {provider,...q}=JSON.parse(init.body)
   sent.push({provider,...q})
-  const quote=(total,stops=0)=>({...flightQuote(q,provider==='wego'?'Sample Agent':'',total),
-   sourceType:'public',provider:provider==='wego'?'Wego':'Google',oneWay:true,
-   legs:[{from:'CCU',to:'DXB',airlines:['Sample Air'],flightNumbers:['SA 123'],stops,
-    departure:q.start+(stops?'T06:00':'T09:00'),arrival:q.start+'T12:30'}]})
-  return Response.json({quotes:provider==='wego'?[quote(1400),quote(880,1)]:[quote(1800)],sources:[{id:provider,status:'ok'}]})
+  const wego=provider==='wego'
+  const quote=(total,to,departure,via=[])=>{
+   const carrier=to==='AUH'?'EY':'EK',airlines=[carrier==='EY'?'Etihad Airways':'Emirates']
+   return {...flightQuote(q,wego?'Sample Agent':'',total),sourceType:'public',provider:wego?'Wego':'Google',
+    url:wego?'https://www.wego.com/flights':'https://www.google.com/travel/flights',oneWay:true,airlines,
+    ...(to==='AUH'&&wego&&{baggage:{cabin:'7 kg',checked:'20 kg'}}),
+    legs:[{from:q.origin,to,airlines,carrierCode:carrier,aircraft:['Airbus A321'],minutes:via.length?540:310,
+     flightNumbers:[carrier+' 123'],stops:via.length,via,layovers:via.map(airport=>({airport,minutes:90})),
+     departure:q.start+'T'+departure,arrival:q.start+'T12:30'}]}
+  }
+  const quotes=wego?[quote(1580,'DXB','08:50'),quote(880,'DXB','05:00',['BOM']),quote(950,'DXB','04:30',['BOM','DEL'])]:[]
+  if(q.nearDestination)quotes.push(quote(wego?1400:1800,'AUH','08:50'))
+  return Response.json({quotes,sources:[{id:provider,status:quotes.length?'ok':'empty'}],
+   ...(q.nearDestination&&{nearby:{origins:['CCU'],destinations:['DXB','AUH'],alternatives:[]}})})
  }
+ assert.equal($(near).checked,false)
+ assert.equal(sky().searchParams.has('inboundaltsenabled'),false)
+ await click(near)
+ assert.equal(sky().searchParams.get('inboundaltsenabled'),'true')
+ assert.equal(sky().searchParams.has('outboundaltsenabled'),false)
+ assert.equal(sent.length,0)
  await click(button('Compare fares'))
- await waitUntil(()=>all('.ticket').length===2)
+ await waitUntil(()=>all('.ticket').length===4)
  assert.equal(calls.length,0)
  assert.deepEqual(sent.map(v=>v.provider),['wego','google'])
+ assert.ok(sent.every(v=>v.nearDestination===true&&!('nearOrigin' in v)&&v.destination==='DXB'))
  assert.doesNotMatch(JSON.stringify(sent),/passport|residence|Private profile|personalContext|Planner only/)
+ assert.doesNotMatch($('.flight-explorer').textContent,/Add prices|Add fares|Import prices|Clear imported fares/)
+ assert.equal(all('.fx-site .flight-logo--mark').length,3)
+ assert.match($('.fx-coverage').textContent,/CCU → DXB \/ AUH/)
  assert.match($('.site-min').textContent,/880/)
- await input($('[aria-label="Filter by stops"]'),'direct')
- await waitUntil(()=>$('.site-min').textContent.includes('1,400'))
- assert.equal(all('.ticket').length,1)
- assert.match($('.date-heading').textContent,/2 fares/)
- assert.equal($('.ticket-site span').textContent,'Sample Agent')
+ const dubaiLabel=()=>$('[aria-label="Dubai (DXB)"]').closest('label').textContent
+ assert.match(dubaiLabel(),/880/)
+ await click(direct)
+ assert.match(dubaiLabel(),/1,580/)
+ assert.ok($('[aria-label="Nonstop filter"]').checked)
+ assert.equal(sky().searchParams.get('preferDirects'),'true')
+ assert.equal(all('.ticket').length,2)
+ assert.match($('.date-heading').textContent,/2 of 4 flights/)
+ assert.match($('.fx-sort button').textContent,/1,400/)
+ assert.match($('.site-min').textContent,/1,400/)
+ assert.match($('.ticket-point[data-nearby]').textContent,/AUH.*Abu Dhabi/)
+ assert.ok($('.ticket-airline .flight-logo--mark'))
+ assert.match($('.ticket-airline').textContent,/Airbus A321/)
+ assert.equal($('.ticket-site [data-seller]').textContent,'Sample Agent')
  assert.match($('.ticket-site small').textContent,/via Wego/)
  assert.match($('.ticket-saving').textContent,/400 less/)
  assert.match($('.ticket').textContent,/1,800/)
  await click(button('Compare 2 prices'))
  assert.equal(all('.ticket-seller').length,2)
- await click(button('Add prices'))
- await input($('.fare-import [aria-label="Price covers"]'),'group')
- await input($('.fare-import textarea'),'Sample Air SA 123 09:00–12:30 nonstop | New Seller | AED 1,200')
- assert.equal($('.fare-import .primary').disabled,true)
- await click('.fi-confirm input')
- await click('.fare-import .primary')
- await waitUntil(()=>$('.ticket').textContent.includes('New Seller'))
- assert.match($('.ticket').textContent,/Compare 3 prices|Hide details/)
+ assert.match($('.ticket-seller').textContent,/Cabin · 7 kg.*Checked · 20 kg/)
+ assert.match(all('.ticket-seller')[1].textContent,/Check bags with seller/)
+ await click('[aria-label="Abu Dhabi (AUH)"]')
  assert.equal(all('.ticket').length,1)
- assert.equal(all('.ticket-site').length,3)
- assert.equal(sent.length,2)
  await click(button('Saved'))
  await click(button('Flights'))
- assert.match($('.provider-board').textContent,/New Seller/)
- await click(button('Clear imported fares'))
- assert.doesNotMatch($('.provider-board').textContent,/New Seller/)
+ assert.ok($(near).checked&&$(direct).checked&&$('[aria-label="Abu Dhabi (AUH)"]').checked)
+ assert.match($('.ticket .ticket-cost strong').textContent,/1,400/)
+ assert.equal(all('.ticket').length,1)
+ assert.equal(sent.length,2)
+ await click(near)
+ assert.equal(sky().searchParams.has('inboundaltsenabled'),false)
+ assert.equal(all('.ticket').length,0)
+ await click(button('Compare fares'))
+ await waitUntil(()=>all('.ticket').length===1)
+ assert.ok(sent.slice(2).every(v=>!('nearOrigin' in v||'nearDestination' in v)))
+ assert.equal(sent.length,4)
+ assert.match($('.site-min').textContent,/1,580/)
+ assert.doesNotMatch($('.ticket').textContent,/AUH|Abu Dhabi/)
+ await click(direct)
+ await click('[aria-label="1 stop filter"]')
+ assert.equal(all('.ticket').length,1)
+ assert.match($('.ticket-route').textContent,/1h 30m layover/)
+ const maxWait=all('.fx-field').find(el=>el.textContent.startsWith('Max. layover')).querySelector('select')
+ await input(maxWait,'60')
+ assert.equal(all('.ticket').length,0)
+ assert.equal(all('.site-min').length,0)
+ assert.match($('.fx-empty').textContent,/No flights match/)
+ await input(maxWait,'90')
+ assert.match($('.site-min').textContent,/880/)
+ await click('[aria-label="1 stop filter"]')
+ await click(all('.fx-filter input').find(el=>el.getAttribute('aria-label')==='2+ stops filter'))
+ assert.equal(all('.ticket').length,1)
+ assert.match($('.site-min').textContent,/950/)
+ assert.equal(sent.length,4)
+ assert.equal(calls.length,0)
+})
+
+test('Flights checks Google for the date picked in an active no-key scan and ignores stale prices',async t=>{
+ const {$,all,click,button,input,win,calls}=await flightScreen(t,{provider:false})
+ await click(button('One way'))
+ await input($('[aria-label="Departure flexibility"]'),'around')
+ const sent=[]
+ const prev=win.fetch
+ win.fetch=async(url,init)=>{
+  if(url!=='/api/flights/public')return prev(url,init)
+  const {provider,...q}=JSON.parse(init.body)
+  return new Promise(resolve=>sent.push({provider,q,signal:init.signal,finish:total=>{
+   const quote={...flightQuote(q,'',total),sourceType:'public',oneWay:true,provider:'Google',
+    legs:[{from:q.origin,to:q.destination,airlines:['Sample Air'],stops:0,
+     departure:q.start+'T08:00',arrival:q.start+'T14:00',minutes:660}]}
+   resolve(Response.json({quotes:[quote],sources:[{id:provider,status:'ok'}]}))
+  }}))
+ }
+ await click(button('Scan 7 date options'))
+ const initial=sent.find(s=>s.provider==='google'),wego=sent.find(s=>s.provider==='wego')
+ assert.ok(initial&&wego)
+ assert.equal(initial.q.scan,undefined)
+ assert.equal(wego.q.scan,true)
+ const last=all('.flight-grid td button').at(-1)
+ const lastDay=last.getAttribute('aria-label').slice(0,10)
+ await click(last)
+ await waitUntil(()=>sent.length===3)
+ assert.equal(sent.at(-1).provider,'google')
+ assert.equal(sent.at(-1).q.start,lastDay)
+ assert.equal(sent.at(-1).q.scan,undefined)
+ assert.notEqual(initial.q.start,lastDay)
+ assert.ok(initial.signal.aborted)
+ await click(button('Saved'))
+ assert.ok(!wego.signal.aborted)
+ sent.at(-1).finish(1970)
+ initial.finish(900)
+ await click(button('Flights'))
+ await waitUntil(()=>$('.flight-low')?.textContent.includes('1,970'))
+ assert.match($('.flight-grid [aria-pressed=true]').textContent,/1,970/)
+ assert.match($('.ticket-cost strong').textContent,/1,970/)
+ assert.match($('.fx-site.quoted').textContent,/Google Flights.*1,970/)
+ assert.doesNotMatch($('.flight-grid').textContent,/900/)
+ assert.equal(sent.length,3)
+ assert.equal(calls.length,0)
+ await click($('.scan-progress button'))
+ assert.ok(wego.signal.aborted)
 })

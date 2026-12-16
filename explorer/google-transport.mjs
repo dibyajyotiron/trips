@@ -4,11 +4,12 @@
 import { execFile } from 'node:child_process'
 
 const allowed = /^https:\/\/www\.google\.com\/travel\/flights\?tfs=[A-Za-z0-9_-]{1,256}&gl=[A-Z]{2}&hl=en&curr=[A-Z]{3}$/
+const allowedGuide = /^https:\/\/www\.google\.com\/travel\/flights\/flights-to-[a-z0-9][a-z0-9-]{0,90}\.html$/
 const networkSettings = ['https_proxy','HTTPS_PROXY','no_proxy','NO_PROXY','all_proxy','ALL_PROXY']
 const limit = 6_000_000
 
 export async function macGooglePage(url, {signal} = {}, run = execFile) {
-  if (typeof url !== 'string' || !allowed.test(url)) throw new Error('Invalid Google Flights search.')
+  if (typeof url !== 'string' || (!allowed.test(url) && !allowedGuide.test(url))) throw new Error('Invalid Google Flights search.')
   signal?.throwIfAborted()
   const env = Object.fromEntries(networkSettings.filter(k=>process.env[k]).map(k=>[k,process.env[k]]))
   const args = ['-q','--silent','--proto','=https','--globoff','--max-time','14',

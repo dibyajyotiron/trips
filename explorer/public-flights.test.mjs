@@ -25,3 +25,31 @@ test('only intended providers and supported single-date requests reach public ad
     await assert.rejects(publicFlightPrices({...trip,provider:'google',...patch},undefined,{run:async()=>assert.fail()}),{status:400})
   }
 })
+
+test('nearby only expands enabled sides using provider-supplied airport groups',async()=>{
+  const resolve=async()=>({origins:['CCU','DEL'],destinations:['DXB','SHJ','AUH']})
+  const input={...trip,nearDestination:true,provider:'wego',origins:['JFK']}
+  const run=async t=>({quotes:[{...t,legs:[{from:t.origin,to:t.destination}],sourceType:'public',provider:'Wego',total:848}]})
+  const r=await publicFlightPrices(input,undefined,{resolve,run})
+  assert.deepEqual(r.nearby.origins,['CCU'])
+  assert.deepEqual(r.nearby.alternatives,[{origin:'CCU',destination:'SHJ'},{origin:'CCU',destination:'AUH'}])
+  const next=await publicFlightPrices({...input,alternative:r.nearby.alternatives[1]},undefined,{resolve,run})
+  assert.equal(next.quotes[0].destination,'DXB')
+  assert.equal(next.quotes[0].legs[0].to,'AUH')
+  assert.equal(next.quotes[0].nearDestination,true)
+  assert.equal(next.nearby,undefined)
+  for(const alternative of [{origin:'JFK',destination:'DXB'},{origin:'DEL',destination:'SHJ'},{origin:'CCU',destination:'KUL'}])
+   await assert.rejects(publicFlightPrices({...input,alternative},undefined,{resolve,run:()=>assert.fail()}),{status:400})
+  await publicFlightPrices({...input,provider:'google'},undefined,{resolve,run:async (t,o)=>{
+    assert.deepEqual(o.origins,['CCU'])
+    assert.deepEqual(o.destinations,['DXB','SHJ','AUH'])
+    return {}
+  }})
+})
+test('unavailable nearby data leaves the requested route usable and identified',async()=>{
+ const r=await publicFlightPrices({...trip,nearOrigin:true,provider:'wego'},undefined,{
+   resolve:async()=>{throw Error()},run:async t=>{assert.equal(t.origin,trip.origin);return {}}
+ })
+ assert.deepEqual(r.nearby.unresolved,['CCU'])
+ assert.deepEqual(r.nearby.alternatives,[])
+})

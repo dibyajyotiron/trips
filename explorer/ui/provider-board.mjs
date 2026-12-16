@@ -6,13 +6,22 @@ const unique = names => [...new Set(names.filter(Boolean))]
 const normal = text => text.trim().toUpperCase().replace(/\s+/g, ' ')
 const price = (a,b) => a.total-b.total || Number(!!a.estimated)-Number(!!b.estimated)
 
+function connections(leg) {
+  if (leg.via?.length) return leg.via
+  if (leg.segments?.length) return leg.segments.slice(1).map(s=>s.from)
+  return leg.layovers?.map(l=>l.airport) || []
+}
+
 function identity(leg,offer) {
   const ids = (leg.flightNumbers || []).map(n => normal(n).replace(/[ -]/g, ''))
   const numbered = ids.length === leg.stops+1 && ids.every(n => /^(?:[A-Z][A-Z\d]|\d[A-Z]|[A-Z]{3})\d+[A-Z]?$/.test(n))
   const airlines = leg.airlines?.length ? leg.airlines : offer.airlines || []
-  const via = leg.via || []
+  const via = connections(leg)
+  const segments = leg.segments?.length && JSON.stringify(leg.segments.map(s=>
+    [s.from,s.to,s.departure?.slice(0,16),s.arrival?.slice(0,16)]))
+  const waits = leg.layovers?.map(l=>l.airport+'-'+l.minutes).join()
   return {ids:ids.join(),numbered,via:via.join(),complete:via.length===leg.stops,
-    airline:airlines.length===1 ? normal(airlines[0]) : ''}
+    airline:airlines.length===1 ? normal(airlines[0]) : '',segments,waits}
 }
 
 // A date or departure time alone doesn't identify a flight. Match airport-local
@@ -29,6 +38,8 @@ function compatible(a,b) {
   return a.legs.every((leg,i) => {
     const other = b.legs[i]
     if (leg.via && other.via && leg.via!==other.via) return false
+    if (leg.segments && other.segments && leg.segments!==other.segments) return false
+    if (leg.waits && other.waits && leg.waits!==other.waits) return false
     if (leg.ids && other.ids && leg.ids!==other.ids) return false
     if (sameSiteId || (leg.numbered && other.numbered)) return true
     // With no flight numbers require one matching carrier and every stopover.
@@ -41,20 +52,32 @@ function sum(legs,field) {
     legs.reduce((sum,l) => sum+l[field],0) : Infinity
 }
 
-function summarize(offers,key) {
+function priceSummary(offers) {
   const bySite = new Map()
   for (const v of offers) if (!bySite.has(siteName(v))) bySite.set(siteName(v),v)
-  const legs = (offers[0].legs || []).map((leg,i) => ({
-    ...leg,
-    minutes:offers.find(v => v.legs[i].minutes)?.legs[i].minutes,
-    via:offers.find(v => v.legs[i].via?.length)?.legs[i].via,
-    flightNumbers:offers.find(v => v.legs[i].flightNumbers?.length)?.legs[i].flightNumbers,
-    airlines:leg.airlines?.length ? leg.airlines : offers[0].airlines || []
-  }))
+  return {offers,bySite,total:offers[0].total}
+}
+
+function summarize(offers,key) {
+  const prices=priceSummary(offers)
+  // Keep matching schedule data even when the traveller later narrows the list
+  // to one agency. Bags, fees and fare rules always belong to individual quotes.
+  const legs = (offers[0].legs || []).map((leg,i) => {
+    const matches=offers.map(v=>v.legs[i])
+    const result={...leg,minutes:matches.find(l=>l.minutes)?.minutes}
+    for(const field of ['airlines','flightNumbers','carrierCode','segments','layovers','aircraft']){
+      const detail=matches.find(l=>l[field]?.length)
+      if(detail)result[field]=detail[field]
+    }
+    if(!result.airlines?.length)result.airlines=offers[0].airlines||[]
+    const via=matches.map(connections).find(v=>v.length)
+    if(via)result.via=via
+    return result
+  })
   const carriers = unique(offers.flatMap(v => v.airlines?.length?v.airlines:(v.legs || []).flatMap(l=>l.airlines || [])))
-  const matchedByTime = bySite.size>1 && offers.some(v => v.legs.some(l => !identity(l,v).numbered))
-  return {key,legs,carriers,offers,total:offers[0].total,minutes:sum(legs,'minutes'),stops:sum(legs,'stops'),
-    departure:legs[0]?.departure || '',bySite,matchedByTime}
+  const matchedByTime = prices.bySite.size>1 && offers.some(v => v.legs.some(l => !identity(l,v).numbered))
+  return {key,legs,carriers,...prices,minutes:sum(legs,'minutes'),stops:sum(legs,'stops'),
+    departure:legs[0]?.departure || '',matchedByTime}
 }
 
 export function groupFlights(quotes) {
@@ -94,7 +117,7 @@ export function groupFlights(quotes) {
 export function selectFlights(groups,{airline='',seller='',stops='',order='price'}={}) {
   const matches = seller ? groups.flatMap(g => {
     const offers = g.offers.filter(v => v.seller===seller)
-    return offers.length ? [summarize(offers,g.key)] : []
+    return offers.length ? [{...g,...priceSummary(offers)}] : []
   }) : groups
   return matches.filter(g => (!airline || g.carriers.includes(airline)) &&
     (!stops || (stops === 'direct' ? g.stops === 0 : g.stops > 0 && Number.isFinite(g.stops))))

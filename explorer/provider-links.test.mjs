@@ -6,6 +6,31 @@ const flightData = google => Buffer.from(google.searchParams.get('tfs'),'base64u
 const search = { origin: 'DXB', destination: 'TFS', city: 'Tenerife', country: 'Spain', start: '2030-04-02',
   end: '2030-04-09', adults: 2, currency: 'AED', passport: 'private', notes: 'private' }
 
+test('Skyscanner links opt into nearby airports independently on one-way and return searches', () => {
+  const base = { ...search, origin:'CCU', destination:'DXB' }
+  for (const tripType of ['oneway','return']) {
+    for (const options of [{}, {nearOrigin:true}, {nearDestination:true},
+      {nearOrigin:true,nearDestination:true}, {nearOrigin:false,nearDestination:'true'}]) {
+      const sky = new URL(providerLinks({ ...base,tripType,...options }).find(l=>l.id==='skyscanner').url)
+      assert.equal(sky.hostname,'www.skyscanner.co.in')
+      assert.equal(sky.pathname,'/transport/flights/ccu/dxb/300402/'+(tripType==='return'?'300409/':''))
+      assert.equal(sky.searchParams.get('outboundaltsenabled'),options.nearOrigin===true?'true':null)
+      assert.equal(sky.searchParams.get('inboundaltsenabled'),options.nearDestination===true?'true':null)
+      assert.equal(sky.searchParams.get('adultsv2'),'2')
+      assert.equal(sky.searchParams.get('market'),'IN')
+      assert.equal(sky.searchParams.get('currency'),'AED')
+    }
+  }
+})
+
+test('Skyscanner keeps split routes exact even when nearby flags persist from another search', () => {
+  for (const split of [{returnAirport:'TFN'},{tripType:'multi',secondOrigin:'TFN',secondDestination:'LHR'}]) {
+    const sky = providerLinks({...search,...split,nearOrigin:true,nearDestination:true}).filter(l=>l.id==='skyscanner')
+    assert.equal(sky.length,2)
+    for (const l of sky) assert.doesNotMatch(l.url,/altsenabled/)
+  }
+})
+
 test('airport-specific Tenerife links retain dates and adult count without Wego city slugs', () => {
   for (const origin of ['CCU', 'DXB']) {
     const flights = providerLinks({ ...search, origin }).filter(l => l.kind === 'flight')

@@ -61,3 +61,18 @@ test('discard redirects, refusals and malformed responses without disclosing pag
   await assert.rejects(macGooglePage(url,{},client('',Error('sensitive'))),error=>
     error.message === 'No Google Flights page.')
 })
+
+test('the public city guide path accepts only a short slug with no parameters',async()=>{
+  const prefix='https://www.google.com/travel/flights/flights-to-'
+  const guide=prefix+'new-york.html'
+  let calls=0
+  const run=client('guide\n200\ttext/html',null,(_file,_args,_opts,input)=>{
+    calls++
+    assert.equal(input,'url = "'+guide+'"\n')
+  })
+  assert.equal(await (await macGooglePage(guide,{},run)).text(),'guide')
+  for(const path of ['','n/../a.html','a.html?secret','a.html#b','a%2f.html','a.html\n','a'.repeat(100)+'.html']){
+    await assert.rejects(macGooglePage(prefix+path,{},run),/Invalid Google Flights search/)
+  }
+  assert.equal(calls,1)
+})
