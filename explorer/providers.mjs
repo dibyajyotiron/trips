@@ -11,7 +11,9 @@ const currencies = new Set(Intl.supportedValuesOf('currency'))
 // One Wego results page. Increasing the card count does not increase the
 // number of polls, search creations, or paid itinerary-detail requests.
 const flightLimit = 50
-const explorerLimit = 150
+// A single user-selected itinerary search can return many sellers per
+// schedule. Keep grid and planner responses small and bound large payloads.
+const explorerLimit = 1000
 const code = x => typeof x === 'string' && /^[A-Z]{3}$/.test(x)
 const date = x => typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x) &&
   Number.isFinite(Date.parse(x)) && new Date(x).toISOString().slice(0, 10) === x
@@ -181,7 +183,8 @@ async function google(ctx, kind) {
     : { engine: 'google_hotels', q: 'Hotels in ' + city + ', ' + country, check_in_date: start, check_out_date: end }
   async function lookup(selection = {}) {
     const query = new URLSearchParams({ ...params, adults, currency, hl:'en', gl:ctx.trip.market.toLowerCase(),
-      ...(ctx.flightOnly && {sort_by:2}), ...selection, api_key:ctx.env.SERPAPI_KEY })
+      ...(ctx.flightOnly && {sort_by:2}), ...(ctx.deep && !selection.booking_token && {show_hidden:true}),
+      ...selection, api_key:ctx.env.SERPAPI_KEY })
     const data = await request(ctx, 'https://serpapi.com/search.json?' + query)
     if (data.error) throw new SupplierError('SerpApi could not return this search.')
     const p = data.search_parameters
@@ -213,24 +216,31 @@ async function google(ctx, kind) {
   const choices = googleChoices(data, ctx.trip)
   const previews = googleFlights(choices, ctx.trip, linked && linked.pathname.startsWith('/travel/flights') &&
     linked.searchParams.has('tfs') ? web : undefined)
-  // Only a deliberate single-route fare search can spend two extra lookups.
-  // Keep the first response as previews if a follow-up fails or expires.
-  const out = choices[0]
+  // Select only one outbound for follow-ups, but preserve every other
+  // itinerary already priced by those same requests.
+  const out = choices.find(choice => choice.token)
   if (!ctx.flightOnly || !out || (ctx.trip.scan && oneWay)) return previews
+  const others = previews.filter((_,i) => choices[i] !== out)
+  let paired = []
   try {
     const returns = oneWay ? null : await lookup({departure_token:out.token})
-    const back = oneWay ? null : googleChoices(returns,ctx.trip,true)[0]
-    if (!oneWay && !back) return previews
-    if (ctx.trip.scan) {
-      return returns.search_parameters.departure_token === out.token ?
-        [googlePair(ctx.trip,out,back), ...previews.slice(1)] : previews
+    const options = returns ? googleChoices(returns,ctx.trip,true) : []
+    if (returns && returns.search_parameters.departure_token === out.token) {
+      paired = options.map(option => googlePair(ctx.trip,out,option))
     }
+    const back = options.find(choice => choice.token)
+    if (ctx.trip.scan || (!oneWay && !back)) return paired.length ? [...paired,...others] : previews
     const booking = await lookup({booking_token:oneWay ? out.token : back.token})
     const sellers = googleSellers(booking, ctx.trip, out, back)
-    return sellers.length ? [...sellers, ...previews.slice(1)] : previews
+    if (sellers?.length) return [...sellers, ...paired.filter((_,i) => options[i] !== back), ...others]
+    // A mismatched selected flight must not be presented as the confirmed
+    // pair. It cannot invalidate a different pair with its own matching echo.
+    if (!sellers) paired = paired.filter((_,i) => options[i] !== back)
   } catch {
-    return previews
+    // The previous response can still identify complete ticket prices if a
+    // subsequent seller lookup times out or is rate limited.
   }
+  return paired.length ? [...paired,...others] : previews
 }
 
 function skyDate(day) {
@@ -261,12 +271,20 @@ async function skyscanner(ctx, kind) {
   let results = data.content?.results || {}
   for (const delay of ctx.deep ? [800, 1300, 1800, 2300] : [800, 1700]) {
     if (!token || data.status === 'RESULT_STATUS_COMPLETE' || data.status === 'RESULT_STATUS_FAILED') break
-    await ctx.pause(delay, null, { signal: ctx.signal })
-    data = await request(ctx, base + 'poll/' + encodeURIComponent(token), headers,
-      flight ? {} : { pagination: { offset: 0, limit: 10 } })
+    try {
+      await ctx.pause(delay, null, { signal: ctx.signal })
+      data = await request(ctx, base + 'poll/' + encodeURIComponent(token), headers,
+        flight ? {} : { pagination: { offset: 0, limit: 10 } })
+    } catch (err) {
+      // An interrupted poll is not a replacement snapshot. Existing rows
+      // remain previews, excluded from price ranking and cheapest dates.
+      if (!flight || !Object.keys(results.itineraries || {}).length) throw err
+      break
+    }
     requireMatch(!data.sessionToken || data.sessionToken === token)
     // Skyscanner can mark a poll as unchanged without repeating the results.
-    if (data.action === 'RESULT_ACTION_REPLACED' || (!data.action && data.content?.results)) {
+    if (data.action === 'RESULT_ACTION_REPLACED' ||
+        (!data.action && data.content?.results && (!flight || !results.itineraries || data.content.results.itineraries))) {
       results = data.content?.results || {}
     }
   }
@@ -299,10 +317,16 @@ async function wego(ctx, kind) {
       !created.occupancy.infants)) : sameParty(created.occupancy)))
   const endpoint = base + 'searches/' + encodeURIComponent(created.searchId) +
     '/results?' + new URLSearchParams({ currency, sort: 'price_asc', pageSize: flight ? flightLimit : 10 })
-  let data, previous, settled = false
+  let data, previous, settled = false, interrupted = false
   for (const delay of ctx.deep ? [350, 800, 1500, 2000] : [350, 800, 1800]) {
-    await ctx.pause(delay, null, { signal: ctx.signal })
-    data = await request(ctx, endpoint, headers)
+    try {
+      await ctx.pause(delay, null, { signal: ctx.signal })
+      data = await request(ctx, endpoint, headers)
+    } catch (err) {
+      if (!flight || !data?.results?.length) throw err
+      interrupted = true
+      break
+    }
     requireMatch(data.searchId === created.searchId)
     const count = flight ? data.metadata?.snapshotFareCount : data.metadata?.snapshotCandidateCount
     if ((!flight && data.searchComplete) || (count > 0 && count === previous &&
@@ -331,6 +355,7 @@ async function wego(ctx, kind) {
       return matchesRoute(ctx.trip, wegoLegs(card.legs, dictionary))
     }).sort((a,b) => a.price.total-b.price.total).slice(0, flightLimit)
     if (!cards.length) return []
+    if (interrupted) return cards.flatMap(card => wegoFlights(ctx.trip, card, null, dictionary, false))
     const query = new URLSearchParams({searchId:created.searchId, currency})
     const search = !ctx.trip.scan && optional(base + 'search-link?' + new URLSearchParams(params))
     // Wego trip IDs are opaque. Reuse the original search, deduplicate IDs
@@ -387,26 +412,27 @@ const adapters = { google, skyscanner, wego, agoda }
 
 const byPrice = (a, b) => Number(!!a.partial) - Number(!!b.partial) || a.total - b.total
 
-// Preserve the cheapest comparable option from each named seller before
-// filling the remaining space with other fares. An incomplete schedule must
-// never displace a complete one. No supplier identifiers enter the payload.
+// Preserve the cheapest comparable option from each named seller and each
+// schedule before filling the remaining space with other fares. An incomplete
+// schedule must never displace a complete one.
 function flightSelection(rows, limit) {
-  const selected = []
+  if (rows.length <= limit) return rows
+  const selected = new Set()
+  const priorities = [row => row.seller?.toLowerCase(), row => JSON.stringify(row.legs), row => row]
   for (const partial of [false, true]) {
-    const sellers = new Set(), others = []
-    for (const row of rows) {
-      if (!!row.partial !== partial) continue
-      const name = row.seller?.toLowerCase()
-      if (name && !sellers.has(name)) {
-        sellers.add(name)
-        selected.push(row)
-        if (selected.length === limit) break
-      } else if (others.length < limit) others.push(row)
+    for (const keyOf of priorities) {
+      const seen = new Set()
+      for (const row of rows) {
+        if (!!row.partial !== partial) continue
+        const key = keyOf(row)
+        if (!key || seen.has(key)) continue
+        seen.add(key)
+        selected.add(row)
+        if (selected.size === limit) return [...selected].sort(byPrice)
+      }
     }
-    selected.push(...others.slice(0, limit - selected.length))
-    if (selected.length === limit) break
   }
-  return selected.sort(byPrice)
+  return [...selected].sort(byPrice)
 }
 
 async function runSource(ctx, source, kind, links) {
@@ -440,7 +466,8 @@ async function runSource(ctx, source, kind, links) {
     const sorted = offers.filter(x => positive(x?.total) && label(x.title) && (x.url || fallback))
       .sort(byPrice)
     const distinct = sorted.filter(item => {
-      const identity = kind === 'flight' ? JSON.stringify([item.legs, item.seller?.toLowerCase(), Math.round(item.total*round)]) : item.title
+      const identity = kind === 'flight' ? JSON.stringify([item.legs, item.seller?.toLowerCase(),
+        item.fareLabel?.toLowerCase(), Math.round(item.total*round)]) : item.title
       if (seen.has(identity)) return false
       seen.add(identity)
       return true
@@ -458,12 +485,17 @@ async function runSource(ctx, source, kind, links) {
         ...(ctx.trip.tripType === 'multi' && {secondOrigin:ctx.trip.secondOrigin, secondDestination:ctx.trip.secondDestination}),
         ...(photo && { photo }),
         ...(kind === 'flight' && { airlines:item.airlines, legs:item.legs, linkType:item.linkType,
-          partial:item.partial, ...(item.seller && {seller:item.seller}), ...(item.perAdult && {perAdult:item.perAdult}) }),
+          partial:item.partial, ...(item.seller && {seller:item.seller}), ...(item.perAdult && {perAdult:item.perAdult}),
+          ...(item.fareLabel && {fareLabel:item.fareLabel}) }),
         currency, adults, ...(kind === 'hotel' && { rooms, nights }), url: item.url || fallback,
         checkedAt, note: item.note, subtotal: id === 'agoda' || (kind === 'hotel' && id === 'skyscanner')
       })
     }
     if (!quotes.length) return result('empty', 'No matching prices returned in this search window.')
+    if (kind === 'flight' && quotes.every(q => q.partial)) return result('ok',
+      'Previews only. The provider did not confirm a complete itinerary and price.', quotes)
+    if (kind === 'flight' && quotes.length < distinct.length) return result('ok',
+      'Showing ' + quotes.length + ' of ' + distinct.length + ' matching fares. Confirm final fees with the seller.', quotes)
     return result('ok', 'Snapshot only. Recheck dates, occupancy and final fees with the supplier.', quotes)
   } catch (err) {
     // In particular, SerpApi requires its key in the URL. Do not propagate

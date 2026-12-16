@@ -295,17 +295,19 @@ test('Flights endpoints keep supplier and plan authentication separate and rejec
  const flights='/api/flights', web=flights+'/research'
  const {hit}=await fixture(t,{
   planStatus:req=>req.headers['x-plan']==='yes',
+  publicPrices:(body,signal)=>{seen.push(['public',body.origin,signal.aborted]);return {quotes:[]}},
   flightPrices:(body,signal)=>{seen.push(['price',body.origin,signal.aborted]);return {quotes:[]}},
   flightResearch:(req,body,signal)=>{seen.push(['web',body.origin,signal.aborted]);return {quotes:[]}}
  })
- for(const url of [flights,web]){
+ for(const url of [flights,web,flights+'/public']){
   assert.equal((await hit({url,method:'GET'})).status,405)
   assert.equal((await hit({url,headers:{origin:'https://example.org'}})).status,403)
  }
  assert.equal((await hit({url:web})).status,401)
+ assert.equal((await hit({url:flights+'/public'})).status,200)
  const quote=await hit({url:flights})
  assert.equal(quote.status,200)
  assert.match(quote.headers['Cache-Control'.toLowerCase()],/no-store/)
  assert.equal((await hit({url:web,headers:{'x-plan':'yes'}})).status,200)
- assert.deepEqual(seen,[['price','CCU',false],['web','CCU',false]])
+ assert.deepEqual(seen,[['public','CCU',false],['price','CCU',false],['web','CCU',false]])
 })

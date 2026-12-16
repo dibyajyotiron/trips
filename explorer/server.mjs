@@ -95,7 +95,7 @@ async function readJson(req) {
   return body
 }
 
-export async function createHandler({ authRoutes, planStatus, research, comparePrices, flightPrices, flightResearch, providerStatus = () => [],
+export async function createHandler({ authRoutes, planStatus, research, comparePrices, flightPrices, publicPrices, flightResearch, providerStatus = () => [],
   wegoRoutes, wegoStatus = () => ({connected:false}), project = root, publicDir = join(project, 'public') }) {
   const desktop = process.env.TRIPS_DESKTOP === '1'
   return async function handle(req, res) {
@@ -147,7 +147,8 @@ export async function createHandler({ authRoutes, planStatus, research, compareP
         return
       }
       if (path === '/api/providers' && req.method === 'GET') return send(res, 200, {providers: providerStatus(req), wego: wegoStatus(req)})
-      const pricesForRoute = path === '/api/flights' ? flightPrices : path === '/api/quotes' ? comparePrices : null
+      const isPublicFlight = path === '/api/flights/public'
+      const pricesForRoute = isPublicFlight ? publicPrices : path === '/api/flights' ? flightPrices : path === '/api/quotes' ? comparePrices : null
       if (pricesForRoute) {
         if (req.method !== 'POST') fail(405, 'Method not allowed.')
         const input = await readJson(req)
@@ -155,7 +156,7 @@ export async function createHandler({ authRoutes, planStatus, research, compareP
         // the route private to this installation, including for reads.
         const controller = new AbortController()
         res.once('close', () => controller.abort())
-        const prices = await pricesForRoute(input, AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]), req)
+        const prices = await pricesForRoute(input, AbortSignal.any([controller.signal, AbortSignal.timeout(isPublicFlight && input.provider === 'wego' ? 68_000 : 20_000)]), req)
         if (!res.destroyed) send(res, 200, prices)
         return
       }
@@ -198,12 +199,14 @@ async function main() {
   const { research, researchFlightWindow } = await import('./research.mjs')
   if (![authRoutes, planStatus, research].every(fn => typeof fn === 'function')) throw Error('Missing module.')
   const { comparePrices, providerStatus, getFlightPrices, validateFlightTrip } = await import('./providers.mjs')
+  const { publicFlightPrices } = await import('./public-flights.mjs')
   const { withPrices } = await import('./pricing.mjs')
   const { wegoEnv, wegoRoutes, wegoStatus } = await import('./wego.mjs')
   const priceFor = (input, signal, req) => comparePrices(input, signal, {env: wegoEnv(req)})
   const statusFor = req => providerStatus(wegoEnv(req))
   const handle = await createHandler({ authRoutes, planStatus, wegoRoutes, wegoStatus,
     comparePrices: priceFor, providerStatus: statusFor,
+    publicPrices: (input, signal) => publicFlightPrices(input,signal),
     flightPrices: (input, signal, req) => getFlightPrices(input, signal, {env: wegoEnv(req)}),
     flightResearch: (req, input, signal) => {
       const rows = input?.trips ?? [input]

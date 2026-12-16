@@ -1,3 +1,4 @@
+import { googleFlightSearchUrl } from './google-public.mjs'
 import { marketFor, skyHost, skyMarket, wegoHost } from './markets.mjs'
 
 // These open supplier searches. A regional redirect may ask the traveller to
@@ -25,14 +26,10 @@ export function providerLinks({ origin, destination, returnAirport = destination
       end < start || (!multi && start === end))) return []
   const region = marketFor({ origin: from, market })
   const split = multi || (!oneWay && back !== to)
-  const route = from + ' to ' + to
-  const query = oneWay ? 'One-way flights from ' + route + ' on ' + start
-    : split ? 'Multi-city flights from ' + route + ' on ' + start + ' and from ' + back + ' to ' + last + ' on ' + end
-    : 'Round trip flights from ' + route + ' departing ' + start + ' returning ' + end
-  const google = link('google', 'Google Flights', 'flight', 'https://www.google.com/travel/flights', {
-    q: query + ' for ' + adults + (adults === 1 ? ' adult' : ' adults') + ' economy',
-    gl: region, hl: 'en', curr: currency
-  })
+  const google = link('google','Google Flights','flight',googleFlightSearchUrl({
+    origin:from,destination:to,returnAirport:back,start,end,adults,currency,tripType,
+    secondOrigin:back,secondDestination:last,market:region
+  }))
   const day = date => date.replaceAll('-', '').slice(2)
   const sky = (a, b, date, inbound) => link('skyscanner', 'Skyscanner' + (split ? ' · ' + a + ' → ' + b : ''),
     'flight', 'https://' + skyHost(region) + '/transport/flights/' +

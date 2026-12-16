@@ -4,13 +4,22 @@ Open **Flights** to check a one-way flight, a round trip or two flights between 
 
 **Lowest** means the cheapest complete group fare Trips received for the dates checked. Coverage varies by market, provider access and inventory. No search guarantees every broker, every flight or the lowest price at checkout.
 
-## Three ways to check prices
+## Compare the same flight
 
-| Choose | What happens |
+Choose **Compare fares** for a single itinerary. Trips loads available results from each source independently. Open **2+ prices** to focus on competing offers. The summary above the list follows your airline, stop and seller filters. Each row shows the lowest offer from each site and uses any remaining space for additional sellers. Expand a row to see every offer received for that schedule.
+
+Trips compares airport-local departure and arrival times, the airports and stops on each leg, and flight numbers when available. Without flight numbers it requires a matching airline and stopovers to match across sites. Ambiguous schedules stay separate. Confirm flight numbers, connections and ticket conditions with the seller.
+
+| Source | Without a partner connection |
 | --- | --- |
-| **Compare fares** or **Scan … date options** | Trips asks connected flight suppliers for prices. Select a date in the grid and choose **Check sellers** for a fresh, more detailed comparison. Flight searches skip hotel suppliers. |
-| **Research with ChatGPT** | Sign in with ChatGPT and allow plan usage. This optional search checks public pages and shows cited web references separately. A search can return useful links without an exact price. |
-| **Google Flights**, **Skyscanner** or **Wego** | Open a regional search in your browser. No supplier connection is needed. Check airports, dates, currency and travellers after redirects. |
+| **Wego** | The [public flight search](https://agents.wego.com/mcp/) supports one-way and round-trip fares, including date scans. For multiple adults, **≈** marks a group estimate calculated from the price per adult. Wego may still be gathering prices. |
+| **Google Flights** | A single-date check reads the initial public results page. One-way group fares can be compared directly. Round-trip listings that only describe the outbound flight appear as previews. The public page is skipped during a date scan. Regional redirects, consent pages or changes to the page may leave no results. |
+| **Skyscanner** | Open the regional search and choose **+ Add prices** in Trips. Paste a batch or type fares. Review dates and whether each amount is for the group or per person before adding. For automatic results, connect [Skyscanner Live Prices](https://developers.skyscanner.net/docs/getting-started/authentication). |
+| **Research with ChatGPT** | This optional search uses your ChatGPT plan and shows cited references separately. General advertised prices never rank as complete fares. A search can return useful links without an exact price. |
+
+Use **+ Add fares** for any site. Imported prices are labelled and stay in the current window. For two-leg multi-city searches, enter a combined itinerary or connect Skyscanner or SerpApi. Trips never adds two independent one-way prices to guess a through fare.
+
+Choose **Scan** to compare flexible dates. Select a date in the grid and choose **Check sellers** for a more detailed check on that date. The site names open regional searches in your browser. Verify the dates, group and currency after redirects.
 
 The grid uses complete supplier fares first. If no complete fare is available for a date, a qualifying public price can appear with a **Web** label. Incomplete schedules, unsettled results and outbound-only previews of longer journeys stay out of the comparison. **No quote** means Trips has no qualifying total for that date.
 
@@ -31,7 +40,7 @@ Trips maps 488 airports to countries and offers 250 country and territory choice
 
 ## Connect a supplier
 
-Trips ships without supplier credentials. Each disconnected supplier makes zero API requests.
+Trips ships without supplier credentials. In Flights, a configured partner replaces the public check for that source. The trip planner only calls connected partners for supplier prices.
 
 - **Wego** — Open **Price connections → Sign in with Wego**. Complete sign-in on Wego’s site and return to the original Trips window within ten minutes. **Disconnect Wego** clears the interactive session.
 - **Other partners on Mac** — Open **Trips → Travel Partners…** and enter credentials issued for your integration. The app stores enabled settings in your macOS login Keychain. Saving restarts the local service and ends active sign-in sessions. Disable a partner and save to remove its stored settings.
@@ -48,12 +57,14 @@ The hotel ID maps are JSON objects keyed by three-letter airport codes. Values a
 
 ## Request counts and charges
 
-**Check the date count before starting a scan.** A flexible search can include up to 31 dates per leg. Each valid date combination counts separately. The table shows maximum HTTP requests per option, including polls and seller details. Actual usage can be lower.
+**Check the date count before starting a scan.** A flexible search can include up to 31 dates per leg. Each valid date combination counts separately. A public Wego scan makes up to three requests per date option. A single detailed public check can use up to five requests, including a separate page for nonstop flights. Trips then checks up to two additional sellers automatically. Select a seller or choose **Check more sellers** to request the first page for each remaining seller, one at a time. You can stop the search and keep the prices already returned. Each seller or extra page costs one public request and can return up to 50 candidates. Public Wego searches expire after ten minutes. Run **Compare fares** again to refresh. Google Flights uses one public page request per supported detailed check.
+
+The table shows maximum requests to **connected partners** per option, including polls and seller details. Actual usage can be lower.
 
 | Action | SerpApi | Skyscanner | Wego | Agoda | Flight offers per source |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Scan one date option in a grid | 2 | 3 | 5 | 0 | 50 |
-| Compare a single option or check sellers | 3 | 5 | 18 | 0 | 150 |
+| Compare a single option or check sellers | 3 | 5 | 18 | 0 | 1,000 |
 | Planner comparison for one destination, including hotels | 2 | 6 | 12 | 1 | 50 |
 
 - **SerpApi** is a separate service with its own [pricing](https://serpapi.com/pricing) and [terms of service](https://serpapi.com/legal). Use credentials and results only as permitted by your agreement. Successful uncached searches can consume credits even when no usable fare appears. A one-way scan needs at most one search per date. A full one-way comparison uses up to two.
@@ -64,7 +75,7 @@ For example, seven outbound dates and seven valid return dates give 49 combinati
 
 The planner checks up to eight destinations, two at a time, and shows up to three stays per supplier. It assumes two adults per room, rounded up, with at most four rooms. It skips a single hotel price for a trip with multiple bases and skips round-trip pricing if the return uses a different airport. Use **Multi-city** in Flights for those routes.
 
-Supplier checks time out after 15 seconds per date option or destination. HTTP 429 pauses further requests to that supplier on the affected connection until the indicated retry time, or one minute by default. Stopping a scan prevents outstanding work from updating the grid. Requests already sent may count toward provider usage.
+Connected supplier checks time out after 15 seconds per date option or destination. A public Wego check can take up to 65 seconds, including waiting for the search to finish. HTTP 429 pauses further requests to that supplier on the affected connection until the indicated retry time, or one minute by default. Stopping a scan prevents outstanding work from updating the grid. Requests already sent may count toward provider usage.
 
 ## Privacy
 
@@ -74,7 +85,7 @@ On Mac, Trips passes partner settings to the local service through a private pip
 
 ## Tests and provider references
 
-Run `node --test explorer/providers.test.mjs explorer/provider-links.test.mjs explorer/markets.test.mjs explorer/flight-research.test.mjs explorer/pricing.test.mjs explorer/wego.test.mjs` from the project folder. Tests simulate supplier responses and require no account.
+Run `npm run build:explore` followed by `npm test` from the project folder. Tests simulate supplier responses and require no account.
 
 - [SerpApi Google Flights](https://serpapi.com/google-flights-api), [booking options](https://serpapi.com/google-flights-booking-options) and [Google Hotels](https://serpapi.com/google-hotels-api)
 - [Skyscanner Live Prices](https://developers.skyscanner.net/docs/flights-live-prices/overview), [markets](https://developers.skyscanner.net/docs/getting-started/localisation), [price units](https://developers.skyscanner.net/docs/getting-started/enums) and [hotel tax policies](https://developers.skyscanner.net/docs/hotels-live-prices/prices-breakdown)

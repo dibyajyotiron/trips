@@ -10,8 +10,8 @@
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleIconFile</key><string>Trips.icns</string>
-    <key>CFBundleShortVersionString</key><string>2.4.0</string>
-    <key>CFBundleVersion</key><string>12</string>
+    <key>CFBundleShortVersionString</key><string>2.5.0</string>
+    <key>CFBundleVersion</key><string>13</string>
     <key>SUFeedURL</key><string>https://github.com/dibyajyotiron/trips/releases/latest/download/appcast.xml</string>
     <key>SUPublicEDKey</key><string>AYLsK50EKVcavG8w882lHTjCcQCWju1wP3LPfejcrm8=</string>
     <key>SUVerifyUpdateBeforeExtraction</key><true/>

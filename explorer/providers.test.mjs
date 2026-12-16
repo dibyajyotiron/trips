@@ -60,7 +60,7 @@ test('missing credentials issue zero fetches and return supplier searches withou
   assert.deepEqual(result.links, providerLinks(trip))
   assert.deepEqual(new Set(result.links.map(x => x.id)), new Set(['google', 'skyscanner', 'wego', 'agoda']))
   const links = Object.fromEntries(result.links.map(x => [x.name, new URL(x.url)]))
-  assert.match(links['Google Flights'].searchParams.get('q'), new RegExp(trip.start + '.*' + trip.end))
+  assert.match(Buffer.from(links['Google Flights'].searchParams.get('tfs'),'base64url').toString('latin1'), new RegExp(trip.start + '[^]*' + trip.end))
   assert.match(links.Skyscanner.pathname, /ccu\/bkk\/\d{2}0201\/\d{2}0204\//)
   assert.equal(links.Skyscanner.searchParams.get('adultsv2'), '2')
   assert.equal(links.Wego.searchParams.get('toDate'), trip.end)
@@ -640,4 +640,134 @@ test('unrelated or missing headers omit the Wego hint and planner responses keep
     headers:{RateLimit:'"createFlightSearch";r=3;t=20'}
   }))
   assert(!('wegoWaitMs' in (await regular.search())))
+})
+
+test('one-way comparison keeps the same connecting flight and every seller across the three suppliers', async()=>{
+  const input={...trip,destination:'DXB',start:year+'-01-20',currency:'AED',market:'IN',tripType:'oneway',end:undefined}
+  const time=hour=>input.start+'T'+hour+':00'
+  const google={type:'One way',price:900,booking_token:'private-value',total_duration:510,flights:[
+    {airline:'Example',flight_number:'6E 15',departure_airport:{id:'CCU',time:time('07')},arrival_airport:{id:'BOM',time:time('10')}},
+    {airline:'Example',flight_number:'6E 55',departure_airport:{id:'BOM',time:time('11')},arrival_airport:{id:'DXB',time:time('14')}}
+  ]}
+  const leg={from:'CCU',to:'DXB',departsAt:time('07'),arrivesAt:time('14'),stops:1,durationMinutes:510,
+    airlines:['6E'],airlinesDetail:[{name:'Example'}],segments:[{flightNumber:15,to:'BOM'},{flightNumber:'55',to:'DXB'}]}
+  const skyLeg={originPlaceId:'a',destinationPlaceId:'b',stopCount:1,durationInMinutes:510,
+    departureDateTime:time('07'),arrivalDateTime:time('14'),segmentIds:['first','last']}
+  const mock=fixture(config,({url,method})=>{
+    if(url.hostname==='serpapi.com'){
+      const search_parameters=Object.fromEntries(url.searchParams)
+      return {search_parameters,...(search_parameters.booking_token?
+        {selected_flights:[google],booking_options:[{together:{price:900,book_with:'Agent X',option_title:'Economy Saver'}},
+          {together:{price:900,book_with:'Agent X',option_title:'Economy Flex'}},
+          {together:{price:960,book_with:'Example',option_title:'https://evil.invalid'}}]}:
+        {best_flights:[google]})}
+    }
+    if(url.hostname.includes('skyscanner'))return {status:'RESULT_STATUS_COMPLETE',content:{results:{
+      places:{a:{iata:'CCU'},b:{iata:'DXB'},c:{iata:'BOM'}},carriers:{ex:{name:'Example',iata:'6E'}},
+      segments:{first:{marketingCarrierId:'ex',marketingFlightNumber:'15',destinationPlaceId:'c'},
+        last:{marketingCarrierId:'ex',marketingFlightNumber:'6E 55',destinationPlaceId:'b'}},
+      legs:{out:skyLeg},agents:{a:{name:'Agent Y'},b:{name:'Example'}},
+      itineraries:{one:{legIds:['out'],pricingOptions:['a','b'].map((agentId,i)=>({
+        items:[{agentId}],price:{unit:'PRICE_UNIT_CENTI',amount:String(88000+i*5000)},
+        transferType:i?'TRANSFER_TYPE_PROTECTED_SELF_TRANSFER':'TRANSFER_TYPE_SELF_TRANSFER'
+      }))}}
+    }}}
+    if(method==='POST')return {searchId:'search',siteCode:'IN'}
+    if(url.pathname.endsWith('/search-link'))return {}
+    if(url.pathname.includes('/trips/'))return {tripId:'one',outbound:leg,fares:[
+      {providerName:'Agent Z',price:{total:890},refundable:false},{providerName:'Example',price:{total:970},refundable:true}]}
+    return {searchId:'search',currencyCode:'AED',metadata:{snapshotTripCount:1,snapshotFareCount:2},
+      results:[{tripId:'one',legs:[leg],price:{total:890}}]}
+  })
+  const {quotes}=await mock.flights(input)
+  assert.deepEqual(quotes.map(q=>[q.provider,q.seller,q.total]),[
+    ['Skyscanner','Agent Y',880],['Wego','Agent Z',890],['Google','Agent X',900],
+    ['Google','Agent X',900],['Skyscanner','Example',930],['Google','Example',960],['Wego','Example',970]
+  ])
+  assert.deepEqual(quotes.map(q=>q.fareLabel),['Unprotected self-transfer','Non-refundable','Economy Saver',
+    'Economy Flex','Agency-protected self-transfer',undefined,'Refundable'])
+  for(const q of quotes){
+    assert(q.currency==='AED' && q.adults===2 && q.market==='IN' && !q.partial && q.oneWay)
+    assert.deepEqual(q.legs[0],{from:'CCU',to:'DXB',departure:time('07'),arrival:time('14'),stops:1,minutes:510,
+      via:['BOM'],airlines:['Example'],flightNumbers:['6E 15','6E 55']})
+  }
+  assert.equal(mock.calls.length,8)
+  assert(!JSON.stringify(quotes).includes('private-value'))
+})
+
+test('Google includes hidden and unselectable schedules, keeps every bound return without extra seller searches', async()=>{
+  const out={type:'Round trip',price:2100,flights:[googleOutbound()],departure_token:'out'}
+  const back=(time,price,token)=>({type:'Round trip',price,booking_token:token,
+    flights:[{airline:'Example',flight_number:'EX 55',
+      departure_airport:{id:'BKK',time:trip.end+' '+time},arrival_airport:{id:'CCU',time:trip.end+' 23:00'}}]})
+  const first=back('11:10',2200,'one')
+  let fail=false
+  const mock=fixture({SERPAPI_KEY:key},({url})=>{
+    const p=Object.fromEntries(url.searchParams)
+    if(p.booking_token && fail) throw Error('expired')
+    return {search_parameters:p,...(p.booking_token?
+      {selected_flights:[out,first],booking_options:[{together:{book_with:'Seller',price:2220}}]}:
+      p.departure_token?{best_flights:[first],other_flights:[back('17:30',2310,'two'),back('20:00',2410)]}:
+      {best_flights:[out],other_flights:[{flights:[googleOutbound('10:00')],price:1900}]})}
+  })
+  const {quotes}=await mock.flights()
+  assert.deepEqual(quotes.map(q=>[q.total,q.seller,q.legs[1]?.departure,q.partial]),[
+    [2220,'Seller',trip.end+'T11:10',false],[2310,undefined,trip.end+'T17:30',false],
+    [2410,undefined,trip.end+'T20:00',false],[1900,undefined,undefined,true]
+  ])
+  assert.equal(mock.calls.length,3)
+  assert(mock.calls.slice(0,2).every(c=>c.url.searchParams.get('show_hidden')==='true'))
+  assert.equal(mock.calls[2].url.searchParams.get('booking_token'),'one')
+  fail=true
+  assert.deepEqual((await mock.flights()).quotes.map(q=>q.total),[2200,2310,2410,1900])
+  assert.equal(mock.calls.length,6)
+})
+
+test('Google keeps a valid one-way price without making a booking lookup for a missing token',async()=>{
+  const mock=fixture({SERPAPI_KEY:key},({url})=>({search_parameters:Object.fromEntries(url.searchParams),
+    other_flights:[{flights:[googleOutbound()],price:2250,type:'One way'}]}))
+  const {quotes}=await mock.flights({...trip,tripType:'oneway',end:undefined})
+  assert.equal(mock.calls.length,1)
+  assert.deepEqual(quotes.map(q=>[q.total,q.linkType,q.seller,q.partial]),[[2250,'search',undefined,false]])
+})
+
+test('a failed follow-up poll retains earlier Wego and Skyscanner schedules as previews only',async()=>{
+  let seen=false
+  const mock=fixture({WEGO_ACCESS_TOKEN:key,SKYSCANNER_API_KEY:key},({url,method})=>{
+    if(url.hostname.includes('skyscanner')){
+      if(method==='POST' && url.pathname.endsWith('create')){
+        return {sessionToken:'ss',status:'RESULT_STATUS_INCOMPLETE',content:{results:{
+          ...skyRoute(),itineraries:{one:{legIds:['out','back'],pricingOptions:[
+            {items:[{}],price:{amount:'4100',unit:'PRICE_UNIT_WHOLE'}}
+          ]}}
+        }}}
+      }
+      throw Error('poll failed')
+    }
+    if(method==='POST')return {searchId:'search'}
+    if(seen)throw Error('poll failed')
+    seen=true
+    return {searchId:'search',currencyCode:'INR',metadata:{snapshotTripCount:1,snapshotFareCount:3},
+      results:[{tripId:'one',legs:wegoRoute(),price:{total:4300}}]}
+  })
+  const {quotes,sources}=await mock.flights()
+  assert.equal(mock.calls.length,5)
+  assert.deepEqual(quotes.map(q=>[q.provider,q.total,q.partial]),[['Skyscanner',4100,true],['Wego',4300,true]])
+  assert.equal(sources.filter(s=>s.note.startsWith('Previews only')).length,2)
+})
+
+test('a full search retains more than 150 seller prices and prioritizes distinct schedules under its cap',async()=>{
+  const options=Array.from({length:1001},(_,i)=>({items:[{agentId:'agent'}],price:{unit:'PRICE_UNIT_WHOLE',amount:1800+i}}))
+  const route=skyRoute()
+  route.legs.later={...route.legs.out,departureDateTime:{year,month:2,day:1,hour:12,minute:15}}
+  const mock=fixture({SKYSCANNER_API_KEY:key},()=>({status:'RESULT_STATUS_COMPLETE',content:{results:{
+    ...route,agents:{agent:{name:'Example'}},itineraries:{
+      a:{legIds:['out','back'],pricingOptions:options},b:{legIds:['later','back'],pricingOptions:[options.at(-1)]}
+    }
+  }}}))
+  const {quotes,sources}=await mock.flights()
+  assert.equal(mock.calls.length,1)
+  assert.equal(quotes.length,1000)
+  assert.equal(quotes.at(-1).legs[0].departure,trip.start+'T12:15')
+  assert.match(sources.find(s=>s.id==='skyscanner').note,/1000 of 1002/)
 })

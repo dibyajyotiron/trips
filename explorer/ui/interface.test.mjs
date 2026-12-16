@@ -783,6 +783,7 @@ async function flightScreen(t,{provider=true,mobile=false}={}){
  const {win,click,button,$,input}=ui
  const original=win.fetch,calls=[]
  win.fetch=async(url,init)=>{
+  if(url==='/api/flights/public')return Response.json({quotes:[],sources:[]})
   if(!['/api/flights','/api/flights/research'].includes(url))return original(url,init)
   return new Promise(resolve=>calls.push({url,method:init.method,body:JSON.parse(init.body),signal:init.signal,
    finish:(quotes=[])=>resolve(Response.json({quotes,sources:[],links:[]}))}))
@@ -817,7 +818,7 @@ test('Flights opens regional supplier searches on mobile without a provider or a
   const google=site('google.com'),sky=site('skyscanner.'+suffix),wego=site('wego.'+suffix)
   assert.ok(google&&sky&&wego,urls.map(u=>u.hostname).join(', '))
   assert.equal(google.searchParams.get('gl'),market)
-  assert.match(google.searchParams.get('q'),new RegExp(from+' to CDG.*3 adults'))
+  assert.match(Buffer.from(google.searchParams.get('tfs'),'base64url').toString('latin1'),new RegExp(from+'.*CDG[^]*@\x01@\x01@\x01'))
   assert.equal(google.searchParams.get('curr'),'USD')
   assert.ok(sky.pathname.startsWith('/transport/flights/'+from.toLowerCase()+'/cdg/'))
   assert.equal(sky.searchParams.get('market'),market)
@@ -973,4 +974,56 @@ test('native updater is shown only with its isolated bridge and reflects progres
   await waitUntil(()=>$('footer .downloadTrips')?.getAttribute('aria-label')===name)
   assert.equal($('footer .downloadTrips').disabled,phase==='unavailable')
  }
+})
+
+test('no-key price comparison, nonstop filtering, seller expansion and confirmed Skyscanner entry',async t=>{
+ const {$,all,win,click,input,button,airport,calls}=await flightScreen(t,{provider:false})
+ await airport('Arrival','DXB')
+ await click(button('One way'))
+ await input($('[aria-label="Flight currency"]'),'AED')
+ await input($('[aria-label="Flight travellers"]'),'2')
+ const prev=win.fetch
+ const sent=[]
+ win.fetch=async (url,init)=>{
+  if(url!=='/api/flights/public')return prev(url,init)
+  const {provider,...q}=JSON.parse(init.body)
+  sent.push({provider,...q})
+  const quote=(total,stops=0)=>({...flightQuote(q,provider==='wego'?'Sample Agent':'',total),
+   sourceType:'public',provider:provider==='wego'?'Wego':'Google',oneWay:true,
+   legs:[{from:'CCU',to:'DXB',airlines:['Sample Air'],flightNumbers:['SA 123'],stops,
+    departure:q.start+(stops?'T06:00':'T09:00'),arrival:q.start+'T12:30'}]})
+  return Response.json({quotes:provider==='wego'?[quote(1400),quote(880,1)]:[quote(1800)],sources:[{id:provider,status:'ok'}]})
+ }
+ await click(button('Compare fares'))
+ await waitUntil(()=>all('.ticket').length===2)
+ assert.equal(calls.length,0)
+ assert.deepEqual(sent.map(v=>v.provider),['wego','google'])
+ assert.doesNotMatch(JSON.stringify(sent),/passport|residence|Private profile|personalContext|Planner only/)
+ assert.match($('.site-min').textContent,/880/)
+ await input($('[aria-label="Filter by stops"]'),'direct')
+ await waitUntil(()=>$('.site-min').textContent.includes('1,400'))
+ assert.equal(all('.ticket').length,1)
+ assert.match($('.date-heading').textContent,/2 fares/)
+ assert.equal($('.ticket-site span').textContent,'Sample Agent')
+ assert.match($('.ticket-site small').textContent,/via Wego/)
+ assert.match($('.ticket-saving').textContent,/400 less/)
+ assert.match($('.ticket').textContent,/1,800/)
+ await click(button('Compare 2 prices'))
+ assert.equal(all('.ticket-seller').length,2)
+ await click(button('Add prices'))
+ await input($('.fare-import [aria-label="Price covers"]'),'group')
+ await input($('.fare-import textarea'),'Sample Air SA 123 09:00–12:30 nonstop | New Seller | AED 1,200')
+ assert.equal($('.fare-import .primary').disabled,true)
+ await click('.fi-confirm input')
+ await click('.fare-import .primary')
+ await waitUntil(()=>$('.ticket').textContent.includes('New Seller'))
+ assert.match($('.ticket').textContent,/Compare 3 prices|Hide details/)
+ assert.equal(all('.ticket').length,1)
+ assert.equal(all('.ticket-site').length,3)
+ assert.equal(sent.length,2)
+ await click(button('Saved'))
+ await click(button('Flights'))
+ assert.match($('.provider-board').textContent,/New Seller/)
+ await click(button('Clear imported fares'))
+ assert.doesNotMatch($('.provider-board').textContent,/New Seller/)
 })

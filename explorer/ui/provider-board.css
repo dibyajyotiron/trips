@@ -1,0 +1,203 @@
+.flight-board.provider-board {
+  --mint:#a2e8c9;
+  container:prices / inline-size;
+  font-variant-numeric:tabular-nums;
+}
+.ticket-tools {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:7px;
+}
+.ticket-tools b { margin-right:auto; font-size:15px; letter-spacing:-.02em }
+.ticket-tools select {
+  font-size:13px;
+  font-weight:500;
+  max-width:min(166px,20%);
+  min-height:34px;
+  padding:6px 9px;
+  border-radius:10px;
+  background:#ffffff07;
+  border:1px solid var(--line);
+  text-overflow:ellipsis;
+}
+.ticket-tools select:last-child { color:var(--gold); max-width:min(175px,23%) }
+.provider-board .fare.ticket {
+  --pad:16px;
+  padding:0;
+  gap:0;
+  background:linear-gradient(125deg,#171d27,#10151d);
+  overflow-wrap:anywhere;
+  line-height:1.35;
+}
+.ticket-top {
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  align-items:center;
+  gap:14px;
+  padding:var(--pad);
+}
+.ticket-schedule { display:grid; min-width:0; gap:12px }
+.ticket-schedule h4 {
+  display:flex;
+  flex-wrap:wrap;
+  gap:3px 10px;
+  font-weight:580;
+  font-size:15px;
+  align-items:baseline;
+  letter-spacing:-.018em;
+}
+.ticket-schedule h4 span { color:var(--soft); font-size:12px; font-weight:460; letter-spacing:.018em }
+.ticket-segment+.ticket-segment { border-top:1px solid var(--line); padding-top:11px }
+.ticket-path {
+  display:grid;
+  grid-template-columns:1fr minmax(105px, 1.3fr) 1fr;
+  gap:6px;
+  align-items:center;
+  margin-top:5px;
+}
+.ticket-path>span { font-weight:570; font-size:21px; letter-spacing:-.035em }
+.ticket-path>span:last-child { text-align:right }
+.ticket-path sup { color:var(--gold); font-size:12px; margin-left:2px }
+.ticket-path small { letter-spacing:.005em; font-size:12px; font-weight:460; line-height:1.45 }
+.ticket-path>div { text-align:center; display:grid; align-content:center; gap:5px }
+.ticket-line { height:14px; display:flex; align-items:center; gap:5px; color:var(--gold) }
+.ticket-line::before,.ticket-line::after {
+  content:'';
+  height:1px;
+  background:#dee7ff42;
+  flex:1;
+}
+.ticket-line svg { transform:rotate(90deg); font-size:16px }
+.ticket-comparison {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(125px,100%),1fr));
+  gap:7px;
+}
+.ticket-site {
+  display:grid;
+  grid-template-rows:auto 1fr auto;
+  align-items:center;
+  text-align:center;
+  border:1px solid #d1def212;
+  border-radius:11px;
+  padding:10px 6px;
+  gap:4px;
+  color:#cbd3df;
+  font-size:13px;
+  background:#ffffff03;
+}
+.ticket-site strong {
+  font-size:clamp(16px,2.4cqi,20px);
+  line-height:1.37;
+  letter-spacing:-.035em;
+  font-weight:610;
+  color:var(--ink);
+}
+.ticket-site small { font-size:12px; line-height:1.4 }
+.ticket-site[data-best] { background:#34816126; border-color:#7fd4ac40; color:var(--mint) }
+.ticket-site[data-best] strong { color:#ccfae4 }
+.ticket-site[data-best] small { color:#a0d3bc }
+.ticket-blank { grid-row:2 / span 2; color:#a4afbf }
+.ticket-match { padding:0 var(--pad) 10px }
+.ticket-expand {
+  border-top:1px solid var(--line);
+  border-radius:0 0 15px 15px;
+  width:100%;
+  justify-content:space-between;
+  flex-wrap:wrap;
+  text-align:left;
+  padding:10px var(--pad);
+  gap:4px 12px;
+}
+.ticket-expand:hover { background:#ffffff04 }
+.ticket-expand span {
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+  color:var(--gold);
+  font-size:13px;
+  font-weight:540;
+}
+.ticket-expand svg,.ticket-seller a svg,.ticket-note svg { font-size:14px }
+.ticket-expand[aria-expanded=true] svg { transform:rotate(180deg) }
+.ticket-prices {
+  border-top:1px solid var(--line);
+  padding:0 var(--pad) var(--pad);
+  background:#06091136;
+  border-radius:0 0 15px 15px;
+}
+.ticket-seller {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto minmax(95px,155px);
+  align-items:center;
+  gap:8px 17px;
+  padding:12px 0;
+}
+.ticket-seller+.ticket-seller { border-top:1px solid var(--line) }
+.ticket-seller>div:nth-child(2) { text-align:right }
+.ticket-seller b { font-size:15px }
+.ticket-seller small { margin-top:3px }
+.ticket-seller a {
+  padding:8px 10px;
+  color:var(--gold);
+  border-radius:10px;
+  font-size:13px;
+  gap:4px;
+  background:#f6d59b0c;
+  font-weight:520;
+}
+.ticket-split { display:grid; gap:5px }
+.ticket-seller a:hover { background:#f6d59b22 }
+.ticket-prices>small { margin-top:5px }
+.ticket-note a,.ticket-other>a,.ticket-other>summary { color:var(--gold) }
+.ticket-other[open] { display:grid; grid-template-columns:minmax(0,1fr); gap:12px }
+.ticket-other>a { justify-self:start }
+
+@container prices (min-width:750px) {
+  .ticket-top { grid-template-columns:minmax(305px,2fr) minmax(0,3fr); gap:20px }
+  .ticket-site { min-height:96px }
+}
+@container prices (max-width:615px) {
+  .ticket-tools b { flex-basis:100% }
+  .ticket-tools select,.ticket-tools select:last-child { flex:1 1 90px; max-width:100%; padding-inline:5px }
+  .ticket-tools select:last-child { flex-basis:105px }
+}
+@container prices (max-width:500px) {
+  .ticket-tools select,.ticket-tools select:last-child { flex-basis:44% }
+  .provider-board .fare.ticket { --pad:12px }
+  .ticket-site { font-size:12px; padding-inline:4px }
+  .ticket-comparison { gap:5px }
+  .ticket-seller { grid-template-columns:minmax(0,1fr) auto }
+  .ticket-seller a,.ticket-split { grid-column:1/-1 }
+}
+@container prices (max-width:397px) {
+  .ticket-comparison { grid-template-columns:minmax(0,1fr); gap:3px }
+  .ticket-site { grid-template-columns:minmax(80px,1fr) minmax(0,1fr) minmax(82px,1fr); grid-template-rows:auto; text-align:left; gap:5px; padding:9px }
+  .ticket-site strong,.ticket-blank { grid-area:1 / 3; text-align:right }
+  .ticket-site small { text-align:center }
+  .ticket-path small { font-size:11.5px }
+  .ticket-path>span { font-size:19px }
+}
+
+.ticket-comparison:has(.ticket-site:nth-child(3)){grid-template-columns:repeat(3,minmax(0,1fr))}
+.ticket-comparison:has(.ticket-site:only-child) .ticket-site{grid-template-columns:auto 1fr;grid-template-rows:auto auto;text-align:right;column-gap:10px;padding-inline:14px}
+.ticket-comparison:has(.ticket-site:only-child) .ticket-site>span{text-align:left;font-size:14px;font-weight:560}
+.ticket-comparison:has(.ticket-site:only-child) .ticket-site small{grid-column:1;grid-row:2;text-align:left}
+.ticket-comparison:has(.ticket-site:only-child) .ticket-site strong{grid-area:1 / 2 / 3 / 3}
+.ticket-site:only-child b{font-size:19px}
+.ticket-expand .ticket-saving{color:var(--mint);font-size:12px}
+.ticket-tools .multi-prices{font-weight:520;font-size:13px;padding:7px 10px;min-height:34px;border-radius:10px;border:1px solid var(--line);color:#e3e7ea}
+.ticket-tools .multi-prices[aria-pressed=true]{color:var(--mint);background:#34816126;border-color:#7fd4ac50}
+@container prices (min-width:750px){
+ .ticket-top:has(.ticket-site:only-child){grid-template-columns:minmax(305px,3fr) minmax(0,2fr)}
+ .ticket-site:only-child{min-height:76px}
+}
+@container prices (max-width:540px){
+ .ticket-tools b{flex:1 1 50%}
+ .ticket-tools .multi-prices{margin-left:auto}
+}
+@container prices (max-width:397px){
+ .ticket-comparison:has(.ticket-site:nth-child(3)),.ticket-comparison{grid-template-columns:minmax(0,1fr)}
+ .ticket-comparison:has(.ticket-site:only-child) .ticket-site strong{grid-area:1 / 2 / 3 / 3}
+}

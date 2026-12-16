@@ -29,10 +29,10 @@ The screenshots show the real planner with fictional traveller details, airlines
 
 ## Install
 
-**[Download Trips 2.4.0 for Mac](https://github.com/dibyajyotiron/trips/releases/download/v2.4.0/Trips-2.4.0.dmg)** · [All releases](https://github.com/dibyajyotiron/trips/releases) · Apple silicon · macOS Sonoma 14 or later
+**[Download Trips 2.5.0 for Mac](https://github.com/dibyajyotiron/trips/releases/download/v2.5.0/Trips-2.5.0.dmg)** · [All releases](https://github.com/dibyajyotiron/trips/releases) · Apple silicon · macOS Sonoma 14 or later
 
 1. Quit any older copy of Trips. Open the release’s **.dmg** and drag **Trips** to Applications. Open it from there.
-2. Choose **Sign in with ChatGPT**. Review the request in your browser, then return to Trips. Research requires an eligible account with plan access enabled. No OpenAI API key is needed.
+2. Go straight to **Flights** without signing in. For trip planning, choose **Sign in with ChatGPT**, review the request in your browser, then return to Trips. Research requires an eligible account with plan access enabled. No OpenAI API key is needed.
 3. Click the **download arrow** at the bottom left to check for an update and download it when available. Trips checks signatures and asks before installation and restart. In versions 2.3.0 to 2.3.2, use **Trips → Check for Updates…** to get this version. Save your work before restarting.
 
 **Upgrading from 2.2 or earlier?** Install 2.3.0 or newer once. Older builds have no updater. Keep the same macOS account and allow Trips to access its Keychain item so it can migrate your saved data.
@@ -82,10 +82,12 @@ Open **Flights** to compare economy fares without creating a trip. From a trip�
 
 1. Choose **One way**, **Round trip** or **Multi-city** for two flights. Pick your airports by code or city. **Auto** follows your departure country. For example, CCU selects India and DXB selects the UAE. Choose a different booking market or currency yourself at any time.
 2. Pick **Exact**, **Around**, **Between** or **After** for each departure. To compare a week in both directions, use **Around** and **± 3 days** twice. That gives up to 49 valid combinations. For a one-way search starting today, choose **Today**, **Around** and **± 14 days**. Past days drop out.
-3. Choose **Scan** for connected suppliers. Each cell shows a group price. The lowest complete fare is highlighted as results arrive. Select another cell to inspect it, or click the lowest price to follow the best result again. **Check sellers** runs a deeper search on that itinerary. Larger scans can consume paid provider credits. Trips displays the potential SerpApi usage in advance.
-4. **Research with ChatGPT** checks public prices in batches of up to 49 combinations. Exact public references are labelled **Web**. Some pages show prices only after you open them, so some dates may have no quote. You can also open the regional Google Flights, Skyscanner and Wego searches directly.
+3. For one set of dates, choose **Compare fares**. Trips checks Wego and Google Flights without a sign-in for supported searches. You can see the first results while the other site is still responding. An **≈** means Trips calculated a group estimate from a per-adult price.
+4. Choose **2+ prices** to see schedules with competing offers. Filter by airline, stops or seller. Expand the price comparison on a flight to see the full list of offers received, the source of each price and any fare notes. When a site omits flight numbers, check the schedule match before booking.
+5. Choose a specific Wego seller, check the remaining sellers together or load more Wego flights. For Skyscanner, use **+ Add prices** to paste results or enter fares and confirm the dates and price basis. Automatic Skyscanner prices require partner access.
+6. For flexible dates, choose **Scan**. Select a date in the grid and choose **Check sellers** for a deeper search. The grid highlights the lowest complete price received. Connected providers may charge for searches. Trips shows potential SerpApi usage in advance.
 
-**Connect Wego** is the simplest way to get supplier fares inside Trips without entering a key. Google Flights through SerpApi and Skyscanner Live Prices need separate provider access. Some sellers and markets are unavailable. See [flight coverage and limits](explorer/PROVIDERS.md).
+**Research with ChatGPT** is optional. It checks public references in batches of up to 49 combinations. General advertised prices stay separate from the lowest fare. Public listings can be incomplete. See [what each site returns](explorer/PROVIDERS.md) for search limits, multi-city support and optional provider connections.
 
 Scans keep running while you visit **Explore** or **Saved**. Return to **Flights** to see recent scans or stop one. Closing the app, reloading or signing out ends the session.
 
@@ -95,7 +97,7 @@ Scans keep running while you visit **Explore** or **Saved**. Return to **Flights
 
 Compare the airlines and sellers returned by connected suppliers. Filter the list, sort by total, journey time or stops, and choose **Use total** to apply a fare to your budget. **Clear total** restores the suggested price. Google Flights, Skyscanner and Wego also have direct search links.
 
-The trip planner and each scan cell show up to 50 flight offers per connected source. A detailed search in Flights can show up to 150 per source. Results depend on provider access and inventory. Outbound-only options, unfinished searches and incomplete fares appear separately and stay out of the group total.
+The trip planner and each scan cell show up to 50 flight offers per connected source. A detailed search in Flights can show up to 1,000 distinct offers per connected source. Public Wego results load in pages of up to 50, and public Google Flights results cover the initial page only. Results depend on provider access and inventory. Outbound-only options, unfinished searches and incomplete fares appear separately and stay out of the group total.
 
 Choose **Lowest trip total** on the shortlist to compare trips with every cost category filled in. Estimates count and incomplete budgets appear last.
 
@@ -118,7 +120,7 @@ Check **Entry** for your passport, residence and length of stay. Follow the gove
 - Trips encrypts saved profiles, bookmarks, recent recommendations and sign-in registrations on this Mac. macOS Keychain holds the encryption key and optional partner credentials.
 - Drafts and sign-in tokens stay in memory. Quitting ends your Trips session. You can sign in again to access your account’s saved trips.
 - Research sends your travel brief to OpenAI. **Personal context** is optional text you review yourself. Signing in does not import your ChatGPT conversations or memories.
-- Connected suppliers receive trip search details. Image and map services receive requests when their content is displayed. ChatGPT and supplier limits apply. Trips adds no demo quota.
+- Flight sites and connected suppliers receive the route, dates, group size, market and currency when you run a fare search. Pasted prices stay in this window. Image and map services receive requests when their content is displayed. ChatGPT and supplier limits apply. Trips adds no demo quota.
 
 See [local data, upgrades and security reporting](SECURITY.md) for what encryption covers and what remains outside the app.
 

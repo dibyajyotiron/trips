@@ -131,3 +131,121 @@ test('regional flight search links require independent fare evidence and the cor
   const wrong = sources.map(s=>({...s,url:s.url.replace('.ae/','.co.in/').replace('gl=AE','gl=IN')}))
   assert.deepEqual((await run(wrong.map(({url})=>({...fare,url})),wrong)).quotes,[])
 })
+
+const outbound = {tripType:'oneway',origin:'CCU',destination:'DXB',start:'2090-01-20',adults:2,currency:'AED',market:'IN'}
+const skyPage = 'https://www.skyscanner.co.in/routes/ccu/dxb/kolkata-to-dubai.html'
+const guide = 'https://www.wego.co.in/flights/ccu/dxb/cheapest-flights-from-kolkata-to-dubai'
+const offer = {...outbound,scope:'adult',currency:'INR',amount:19202,airline:'Sample Air',flightNumber:'ZZ 771',
+  departure:'08:00',arrival:'11:25',excerpt:'One way Sample Air ZZ 771 CCU to DXB 20 January 2090 08:00 – 11:25 ₹ 19,202 per passenger',url:skyPage}
+const findListings = (listings, sources=[{url:skyPage}]) => researchFlights({},outbound,undefined,(_,query)=>{
+  assert.match(query.instructions,/www\.wego\.co\.in/)
+  assert.match(query.instructions,/www\.skyscanner\.co\.in/)
+  return response({listings,quotes:[]},sources)
+})
+
+test('per-passenger listings keep local times and currency without inventing a two-adult total', async()=>{
+  const result = await findListings([offer,offer])
+  assert.deepEqual(result.quotes,[])
+  assert.deepEqual(result.sources,[{title:'Skyscanner',url:skyPage}])
+  assert.equal(result.listings.length,1)
+  const [listing] = result.listings
+  assert.deepEqual(listing,{origin:'CCU',destination:'DXB',tripType:'oneway',start:'2090-01-20',currency:'INR',
+    amount:19202,provider:'Skyscanner',url:skyPage,sourceType:'advertised',scope:'adult',evidence:'reported',
+    airline:'Sample Air',flightNumber:'ZZ 771',departure:'08:00',arrival:'11:25',checkedAt:listing.checkedAt})
+  const source = {url:skyPage,title:'Kolkata to Dubai',snippet:offer.excerpt}
+  const [backed] = (await findListings([{...offer,excerpt:undefined,airline:'Fake',flightNumber:'XX 999',arrival:'15:00'}],[source])).listings
+  assert.equal(backed.evidence,'provider')
+  assert.equal(backed.airline,undefined)
+  assert.equal(backed.flightNumber,undefined)
+  assert.equal(backed.arrival,undefined)
+  assert.equal(backed.departure,undefined)
+})
+
+test('the Wego route guide shows each airline separately without inferring a date or schedule', async()=>{
+  const base = {...offer,start:undefined,scope:'from',url:guide,excerpt:'Sample Air ₹19,202'}
+  const other = {...base,airline:'Example Airlines',amount:21519,excerpt:'Example Airlines ₹21,519'}
+  const wrongDate = {...base,start:outbound.start,excerpt:'Sample Air ₹19,202 20 January 2090'}
+  const result = await findListings([base,other,wrongDate,{...base,airline:'Fake'}],[{url:guide}])
+  assert.deepEqual(result.quotes,[])
+  assert.deepEqual(result.listings.map(l=>[l.provider,l.airline,l.amount,l.scope,l.start,l.departure,l.flightNumber]),[
+    ['Wego','Sample Air',19202,'from',undefined,undefined,undefined],
+    ['Wego','Example Airlines',21519,'from',undefined,undefined,undefined]
+  ])
+})
+
+test('a ChatGPT-reported group advertisement remains outside verified web prices and rankings',async()=>{
+  const url = 'https://www.google.com/travel/flights/flights-from-kolkata-to-dubai.html?gl=IN'
+  const group = {...offer,url,scope:'group',currency:'AED',amount:1200,
+    excerpt:'One-way January 20, 2090 total for 2 adults AED 1,200'}
+  const result = await findListings([group,{...group,adults:1},{...group,excerpt:group.excerpt.replace('2 adults','1 adult')}],[{url}])
+  assert.deepEqual(result.quotes,[])
+  assert.equal(result.listings.length,1)
+  assert.equal(result.listings[0].provider,'Google Flights')
+  assert.equal(result.listings[0].scope,'group')
+  assert.equal(result.listings[0].adults,2)
+  assert.equal(result.listings[0].total,undefined)
+})
+
+test('a matching independent result snippet supports a web quote even with a generic title',async()=>{
+  const source = {title:'Kolkata to Dubai',url:skyPage,
+    snippet:'Sample Air ZZ 771 one way CCU to DXB 20 January 2090 08:00 – 11:25 nonstop, total for 2 adults AED 1,200 taxes included'}
+  const item = {...offer,kind:'flight',currency:'AED',total:1200}
+  const find = s=>researchFlights({},outbound,undefined,()=>response({quotes:[item]},[s]))
+  const {quotes} = await find(source)
+  assert.equal(quotes.length,1)
+  assert.equal(quotes[0].sourceType,'web')
+  assert.deepEqual(quotes[0].legs,[{from:'CCU',to:'DXB',departure:'2090-01-20T08:00',arrival:'2090-01-20T11:25',
+    flightNumbers:['ZZ 771'],airlines:['Sample Air'],stops:0}])
+  for(const snippet of [undefined,source.snippet.replace('2090','2089'),source.snippet.replace('2 adults','1 adult'),
+    source.snippet.replace('total','per person'),source.snippet.replace('taxes included','')]) {
+    assert.deepEqual((await find({...source,snippet})).quotes,[])
+  }
+})
+
+test('reported prices must match the route, date, provider citation, amount, currency, cabin and price basis', async()=>{
+  for (const patch of [
+    {url:guide},{amount:1},{currency:'AED'},{origin:'BLR'},{destination:'AUH'},{market:'AE'},
+    {start:'2090-01-21'},{start:undefined},{tripType:'return'},{scope:'group'},{scope:'other'},
+    {excerpt:''},{excerpt:offer.excerpt.replace('2090','2089')},{excerpt:offer.excerpt.replace('20 January','21 January')},
+    {excerpt:offer.excerpt.replace('One way','Round trip')},{excerpt:offer.excerpt.replace('passenger','night')},
+    {excerpt:offer.excerpt+' Business class'},{excerpt:offer.excerpt+' <script>'}
+  ]) {
+    assert.equal((await findListings([{...offer,...patch}])).listings,undefined,JSON.stringify(patch))
+  }
+  for(const url of [skyPage+'?token=secret',skyPage+'?market=AE',skyPage.replace('/dxb/','/auh/'),
+    skyPage.replace('.co.in','.ae'),skyPage.replace('.co.in','.co.in.example.org'),'https://www.skyscanner.co.in/']) {
+    assert.equal((await findListings([{...offer,url}],[{url}])).listings,undefined,url)
+  }
+})
+
+test('only a route-confirmed, undated search headline can supply a starting price from a source-only reply', async()=>{
+  const sources = [
+    {url:guide,title:'Cheap Flights From Kolkata To Dubai From ₹31,000 | CCU - DXB'},
+    {url:skyPage,title:'Flights from CCU to DXB from ₹22,000 Return | Skyscanner'},
+    {url:'https://www.google.com/travel/flights',title:'Find cheap flights from ₹199'},
+    {url:skyPage+'?v=2',title:'Fly CCU to DXB 12 December 2089 from ₹20,000'}
+  ]
+  const result = await researchFlights({},outbound,undefined,()=>response({quotes:[],sources:sources.map(s=>s.url)},sources))
+  assert.deepEqual(result.quotes,[])
+  assert.equal(result.listings.length,1)
+  const [lead] = result.listings
+  assert.deepEqual([lead.provider,lead.scope,lead.amount,lead.currency,lead.start,lead.adults,lead.evidence],
+    ['Wego','from',31000,'INR',undefined,undefined,'provider'])
+})
+
+test('a cited route page cannot rescue a contradictory route or conflicting price row',async()=>{
+  for (const excerpt of [offer.excerpt.replace('CCU','BOM'),offer.excerpt.replace('DXB','AUH'),offer.excerpt+' AED 100, ₹ 29,000']) {
+    assert.equal((await findListings([{...offer,excerpt}])).listings,undefined)
+  }
+  const result = await findListings([offer],[{url:skyPage,snippet:offer.excerpt.replace('19,202','25,202')}])
+  assert.equal(result.listings,undefined)
+})
+
+test('a changed Google share-link parameter cannot masquerade as a price on the requested dates or for this party',async()=>{
+  const google = route => providerLinks(route).find(v=>v.id==='google').url
+  const url = google(trip)
+  for(const candidate of [url+'&tfs=duplicate',google({...trip,start:'2090-02-02'}),google({...trip,adults:1}),
+    google({...trip,origin:'AUH'}),url+'&q=unrelated']) {
+    assert.deepEqual((await run([{...fare,url:candidate}],[{title:link.title,url:candidate}])).quotes,[])
+  }
+})

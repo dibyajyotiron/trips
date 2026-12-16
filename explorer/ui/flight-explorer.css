@@ -106,22 +106,41 @@ header nav .navFlights{display:inline-flex}
 .date-heading{border-top:1px solid var(--line);padding-top:16px}
 .date-heading h3{font-size:20px;letter-spacing:-.025em;margin-bottom:2px}
 .flight-sites{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}
-.flight-sites:has(a:nth-child(4)){grid-template-columns:repeat(2,minmax(0,1fr))}
-.flight-sites a{border:1px solid var(--line);border-radius:14px;padding:13px 14px;gap:6px;align-items:start;justify-content:space-between;text-align:left;
- background:#ffffff05;font-size:14px;font-weight:540;line-height:1.4;overflow-wrap:anywhere}
-.flight-sites a:hover{background:#ffffff0b}
-.flight-sites a svg{font-size:15px;color:var(--gold)}
-.flight-sites a small{color:#bac5d3;font-weight:440;margin-top:5px}
+.flight-sites:has(.site-option:nth-child(4)){grid-template-columns:repeat(2,minmax(0,1fr))}
+.site-option{border:1px solid var(--line);border-radius:14px;padding:11px 13px;display:grid;grid-template-columns:minmax(0,1fr);align-content:space-between;
+ gap:8px;background:linear-gradient(115deg,#ffffff07,#ffffff03);line-height:1.4;min-width:0;overflow-wrap:anywhere}
+.site-option a{display:flex;justify-content:space-between;align-items:center;gap:3px;font-size:14px;font-weight:540;text-align:left}
+.site-option a:hover{color:var(--gold)}
+.site-option a svg{font-size:14px;color:var(--soft);flex:none}
+.site-min{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 7px}
+.site-min b{font-size:clamp(16px,2.2cqi,21px);line-height:1.25;font-weight:580;letter-spacing:-.03em}
+.site-min small{font-size:12px}
+.site-option:has(.site-min){background:linear-gradient(140deg,#172823,#111b1e);border-color:#8fcfb82e}
+.site-min b,.site-wait{color:#b2ebd2}
+.site-option button.textLink{min-height:24px;justify-content:start;text-align:left}
+.compare-actions,.wego-sellers,.fare-import-info{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap}
+.wego-sellers,.fare-import-info{justify-content:space-between}
+.wego-sellers select{font-size:13px;border:1px solid var(--line);border-radius:10px;padding:6px 9px;min-height:34px;max-width:100%;background:#ffffff05;color:var(--gold)}
+.flight-view button:disabled,.wego-sellers select:disabled{opacity:.52}
+.flight-skeleton{display:grid;gap:12px}
+.flight-skeleton i{height:125px;border-radius:17px;background:linear-gradient(120deg,#ffffff06 30%,#ffffff0c 45%,#ffffff06 58%);background-size:300% 100%}
+@media(prefers-reduced-motion:no-preference){
+ @keyframes pricing{from{background-position:100% 0}to{background-position:0 0}}
+ .flight-skeleton i{animation:pricing 1.7s ease infinite}
+}
+.ads>div{display:flex;justify-content:space-between;gap:6px;padding:10px 0;border-top:1px solid var(--line);line-height:1.35}
+.ads>div>div:last-child{text-align:right}
+.ads>div a{color:var(--gold)}
 .flight-notes{display:grid;gap:4px}
 .flight-notes summary{color:var(--gold);font-size:14px;cursor:pointer}
 .flight-notes a,.flight-notes small{font-size:13px;display:flex;justify-content:start;margin-top:7px}
 .flight-view .fare{overflow-wrap:anywhere}
 .flight-view .fare-previews>a{margin-top:7px}
 @container flightView (max-width:465px){
- .flight-sites,.flight-sites:has(a:nth-child(4)){grid-template-columns:minmax(0,1fr);gap:6px}
- .flight-sites a{padding:11px 13px;align-items:center}
- .flight-sites a span{display:flex;align-items:center;justify-content:space-between;flex:1;gap:10px}
- .flight-sites a small{margin:0}
+ .flight-sites,.flight-sites:has(.site-option:nth-child(4)){grid-template-columns:minmax(0,1fr);gap:6px}
+ .flight-sites .site-option{padding:9px 12px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap}
+ .site-min{justify-content:end}
+ .site-option a{gap:6px}
  .flight-low{gap:8px;padding-inline:12px}
  .flight-low span:nth-child(2){max-width:48%}
  .flight-low>svg{display:none}

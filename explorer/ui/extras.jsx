@@ -68,7 +68,11 @@ export function Connections({providers,desktop,wego,onConnect}){
  <p>Connect Wego with your browser to check flights and hotels for the places you select. Wego receives dates, airports, destination coordinates, market, party size and currency. A shortlist checks up to eight destinations.</p>
  <button className={wego?'secondary':'primary'} onClick={onConnect}>{wego?'Disconnect Wego':'Sign in with Wego'}<ArrowUpRight/></button>
  <small>Separate from ChatGPT. Some services require partner approval and may charge for searches.</small>
- {providers.map(p=><div key={p.id}><div className="between"><b>{p.name}</b><small className={p.configured?'good':''}>{p.configured?'Configured':'Search link only'}</small></div><small>{p.note}</small></div>)}
+ {providers.map(p=><div key={p.id}><div className="between"><b>{p.name}</b><small className={p.configured?'good':''}>{p.configured?'Connected':['google','wego'].includes(p.id)?'Public flight search':p.id==='skyscanner'?'Add fares manually':'Search link only'}</small></div><small>{p.configured?p.note:({
+  wego:'Flights can check Wego without signing in. Sign in for partner fares and hotel checks in Explore.',
+  google:'Flights can check one date at a time. Connect SerpApi for seller details and flexible Google scans.',
+  skyscanner:'Add prices directly in Flights or connect a Skyscanner partner account for automatic pricing.'
+ }[p.id]||p.note)}</small></div>)}
  <p>{desktop?'Manage optional connections in Trips → Travel Partners… (⌘,). Credentials stay in macOS Keychain.':'The local server reads optional travel service settings on startup. See explorer/PROVIDERS.md for setup.'}</p>
  <small>ChatGPT can research public prices separately. Always confirm dates, occupancy, taxes and fees on the booking site.</small>
  </div>

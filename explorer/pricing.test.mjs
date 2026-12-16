@@ -163,7 +163,7 @@ test('multi-city journeys exclude incompatible fares and single-hotel searches',
   assert.equal(calls, 0)
   assert.deepEqual(result.quotes, [])
   assert.ok(result.links.every(l => l.kind === 'flight'))
-  assert.match(new URL(result.links[0].url).searchParams.get('q'), /HKT to CCU/)
+  assert.match(Buffer.from(new URL(result.links[0].url).searchParams.get('tfs'),'base64url').toString('latin1'), /HKT.*CCU/)
 })
 
 test('multi-stop itineraries returning via the same airport keep only applicable flights', async () => {
